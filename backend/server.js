@@ -1,0 +1,248 @@
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
+require('dotenv').config();
+
+const User = require('./models/User');
+const Job = require('./models/Job');
+const Transaction = require('./models/Transaction');
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '15mb' })); // File uploads ke liye 15MB limit
+
+mongoose.connect(process.env.MONGO_URI)
+  .then(async () => {
+    console.log('MongoDB Connected Successfully');
+    const adminExists = await User.findOne({ role: 'admin' });
+    if (!adminExists) {
+      const hashedPassword = await bcrypt.hash('admin123', 10);
+      await User.create({
+        name: 'Super Admin', email: 'admin@rozgarmarkaz.com', password: hashedPassword, role: 'admin', walletBalance: 0
+      });
+    }
+  })
+  .catch(err => console.log('MongoDB Connection Error:', err.message));
+
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+
+// Auth APIs
+app.post('/api/register', async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body;
+    if (role === 'admin') return res.status(403).json({ message: 'Admin signup not allowed' });
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const user = await User.create({ name, email, password: hashedPassword, role });
+    res.status(201).json({ message: 'Account created successfully', user });
+  } catch (err) { res.status(400).json({ message: 'Email already exists' }); }
+});
+
+app.post('/api/login', async (req, res) => {
+  try {
+    const { email, password, selectedRole } = req.body;
+    const user = await User.findOne({ email });
+    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: 'Invalid credentials' });
+    if (user.isBanned) return res.status(403).json({ message: 'Account suspended by Admin.' });
+    if (selectedRole === 'admin' && user.role !== 'admin') return res.status(403).json({ message: 'Admin access denied.' });
+    user.lastActive = new Date();
+    await user.save();
+
+    const activeUser = user.toObject();
+    if (user.role !== 'admin' && selectedRole) activeUser.role = selectedRole;
+    const token = jwt.sign({ id: user._id, role: activeUser.role }, process.env.JWT_SECRET);
+    res.json({ token, user: activeUser });
+  } catch (err) { res.status(500).json({ message: 'Server error' }); }
+});
+
+// Update Freelancer Profile & Skills
+app.put('/api/users/:id/profile', async (req, res) => {
+  try {
+    const { tagline, bio, hourlyRate, category, skills } = req.body;
+    const updated = await User.findByIdAndUpdate(
+      req.params.id,
+      { tagline, bio, hourlyRate: Number(hourlyRate), category, skills },
+      { new: true }
+    ).select('-password');
+    res.json(updated);
+  } catch (err) { res.status(400).json({ message: 'Profile update failed' }); }
+});
+
+// Client Invites a Freelancer to a Job
+app.post('/api/users/:id/invite', async (req, res) => {
+  try {
+    const { jobId, jobTitle, clientName, budget } = req.body;
+    const freelancer = await User.findById(req.params.id);
+    if (!freelancer) return res.status(404).json({ message: 'Freelancer not found' });
+    freelancer.invitations.push({ jobId, jobTitle, clientName, budget });
+    await freelancer.save();
+    res.json({ message: `Invitation sent to ${freelancer.name}!` });
+  } catch (err) { res.status(400).json({ message: 'Failed to send invite' }); }
+});
+
+app.post('/api/users/:id/heartbeat', async (req, res) => {
+  try {
+    await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(), $inc: { totalMinutesSpent: 1 } });
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false }); }
+});
+
+app.get('/api/users/:id', async (req, res) => {
+  const user = await User.findById(req.params.id).select('-password');
+  res.json(user);
+});
+
+app.post('/api/users/:id/support', async (req, res) => {
+  const user = await User.findById(req.params.id);
+  user.supportMessages.push(req.body);
+  await user.save();
+  res.json(user);
+});
+
+app.get('/api/talent', async (req, res) => {
+  const freelancers = await User.find({ role: { $ne: 'admin' }, isBanned: false }).select('-password');
+  res.json(freelancers);
+});
+app.post('/api/users/:id/withdraw', async (req, res) => {
+  const { amount } = req.body;
+  const user = await User.findById(req.params.id);
+  if (!user || user.walletBalance < amount) return res.status(400).json({ message: 'Insufficient balance' });
+  user.walletBalance -= Number(amount);
+  await user.save();
+  res.json({ message: `PKR ${amount} withdrawal initiated!`, walletBalance: user.walletBalance });
+});
+
+app.post('/api/jobs', async (req, res) => {
+  const job = await Job.create(req.body);
+  res.status(201).json(job);
+});
+
+app.get('/api/jobs', async (req, res) => {
+  const jobs = await Job.find().populate('clientId', 'name').populate('assignedFreelancer', 'name').sort({ createdAt: -1 });
+  const enrichedJobs = jobs.map(job => {
+    const cId = job.clientId?._id?.toString();
+    const clientJobs = jobs.filter(j => j.clientId?._id?.toString() === cId);
+    const clientStats = {
+      completed: clientJobs.filter(j => j.status === 'completed').length,
+      open: clientJobs.filter(j => j.status === 'open').length,
+      spent: clientJobs.filter(j => j.status === 'completed').reduce((s, j) => s + j.budget, 0)
+    };
+    return { ...job.toObject(), clientStats };
+  });
+  res.json(enrichedJobs);
+});
+
+app.delete('/api/jobs/:id/cancel', async (req, res) => {
+  const job = await Job.findById(req.params.id);
+  if (!job || job.status === 'completed') return res.status(400).json({ message: 'Cannot cancel' });
+  await Job.findByIdAndDelete(req.params.id);
+  res.json({ message: 'Job cancelled and removed.' });
+});
+
+app.post('/api/jobs/:id/apply', async (req, res) => {
+  const job = await Job.findById(req.params.id);
+  job.proposals.push(req.body);
+  await job.save();
+  res.json(job);
+});
+
+app.post('/api/jobs/:id/hire', async (req, res) => {
+  const { freelancerId, agreedBudget } = req.body;
+  const updateData = { assignedFreelancer: freelancerId, status: 'in-progress' };
+  if (agreedBudget) updateData.budget = Number(agreedBudget);
+  const job = await Job.findByIdAndUpdate(req.params.id, updateData, { new: true });
+  res.json(job);
+});
+
+app.post('/api/jobs/:id/message', async (req, res) => {
+  const job = await Job.findById(req.params.id);
+  job.messages.push(req.body);
+  await job.save();
+  res.json(job);
+});
+
+// Work Delivery (Supports Both File Upload & URL Link)
+app.post('/api/jobs/:id/deliver', async (req, res) => {
+  const { deliveryLink, fileName } = req.body;
+  const label = fileName ? `${fileName}|||${deliveryLink}` : deliveryLink;
+  const job = await Job.findByIdAndUpdate(req.params.id, { status: 'delivered', deliveryLink: label }, { new: true });
+  res.json(job);
+});
+
+app.post('/api/jobs/:id/complete-and-pay', async (req, res) => {
+  try {
+    const { rating = 5 } = req.body;
+    const job = await Job.findById(req.params.id);
+    if (!job || job.status === 'completed') return res.status(400).json({ message: 'Already paid' });
+
+    const totalAmount = job.budget;
+    const adminCommission = totalAmount * 0.20;
+    const freelancerEarning = totalAmount * 0.80;
+
+    job.status = 'completed';
+    await job.save();
+
+    const freelancer = await User.findById(job.assignedFreelancer);
+    if (freelancer) {
+      const newCount = (freelancer.reviewsCount || 1) + 1;
+      const newRating = (((freelancer.rating || 5) * (freelancer.reviewsCount || 1)) + Number(rating)) / newCount;
+      freelancer.walletBalance += freelancerEarning;
+      freelancer.reviewsCount = newCount;
+      freelancer.rating = Number(newRating.toFixed(1));
+      await freelancer.save();
+    }
+
+    const admin = await User.findOne({ role: 'admin' });
+    if (admin) { admin.walletBalance += adminCommission; await admin.save(); }
+
+    const transaction = await Transaction.create({
+      jobId: job._id, clientId: job.clientId, freelancerId: job.assignedFreelancer,
+      totalAmount, adminCommission, freelancerEarning
+    });
+
+    res.json({ message: `Payment Released & ${rating}-Star Rating Given!`, transaction });
+  } catch (err) { res.status(500).json({ message: err.message }); }
+});
+
+app.get('/api/admin/dashboard', async (req, res) => {
+  const users = await User.find().select('-password');
+  const jobs = await Job.find().populate('clientId', 'name');
+  const transactions = await Transaction.find().populate('jobId', 'title');
+  const admin = await User.findOne({ role: 'admin' });
+  const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
+  const onlineUsersCount = users.filter(u => u.lastActive && new Date(u.lastActive) > twoMinutesAgo).length;
+
+  res.json({
+    totalRevenue: admin ? admin.walletBalance : 0,
+    totalUsers: users.length, onlineUsersCount, totalJobs: jobs.length,
+    users, jobs, transactions
+  });
+});
+
+app.put('/api/admin/users/:id/toggle-ban', async (req, res) => {
+  const user = await User.findById(req.params.id);
+  if (user && user.role !== 'admin') { user.isBanned = !user.isBanned; await user.save(); }
+  res.json({ message: 'User status updated', user });
+});
+
+app.delete('/api/admin/users/:id', async (req, res) => { await User.findByIdAndDelete(req.params.id); res.json({ message: 'User deleted' }); });
+app.delete('/api/admin/jobs/:id', async (req, res) => { await Job.findByIdAndDelete(req.params.id); res.json({ message: 'Order deleted' }); });
+
+app.post('/api/ai/generate', async (req, res) => {
+  const { prompt, type, title } = req.body;
+  try {
+    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    const result = await model.generateContent(prompt);
+    return res.json({ text: result.response.text() });
+  } catch (err) {
+    const fallbackText = type === 'job'
+      ? `We are seeking an experienced professional for "${title || 'this project'}". Strong domain skills, clean code, and timely delivery are required.`
+      : `Hello! I have carefully reviewed "${title || 'your project'}" and can deliver top-quality results on time with full revisions.`;
+    return res.json({ text: fallbackText });
+  }
+});
+
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, () => console.log(`Rozgar Markaz Pro Server running on port ${PORT}`));

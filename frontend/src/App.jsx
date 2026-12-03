@@ -1,0 +1,265 @@
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import AuthScreen from './components/AuthScreen';
+import AdminDashboard from './components/AdminDashboard';
+import OrderRoom from './components/OrderRoom';
+import Marketplace from './components/Marketplace';
+import FreelancerHub from './components/FreelancerHub';
+import TalentHub from './components/TalentHub';
+import Modals from './components/Modals';
+import { Navbar, Footer } from './components/NavbarAndFooter';
+
+const API_URL = 'http://localhost:5000/api';
+const CATEGORIES = [
+  'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
+  'Marketing', 'Data & Analytics', 'Writing & Content'
+];
+
+export default function App() {
+  const [user, setUser] = useState(JSON.parse(localStorage.getItem('user')) || null);
+  const [isLogin, setIsLogin] = useState(true);
+  const [formData, setFormData] = useState({ name: '', email: '', password: '', role: 'freelancer' });
+  const [jobs, setJobs] = useState([]);
+  const [talentList, setTalentList] = useState([]);
+  const [adminData, setAdminData] = useState(null);
+  const [activeTab, setActiveTab] = useState('marketplace');
+  const [newJob, setNewJob] = useState({ title: '', description: '', budget: '', category: 'Dev & IT', subCategory: 'Full Stack Developers', deliveryDays: 3 });
+  const [aiLoading, setAiLoading] = useState(false);
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [proposalText, setProposalText] = useState('');
+  const [bidAmount, setBidAmount] = useState('');
+  const [activeOrderJob, setActiveOrderJob] = useState(null);
+  const [chatMessage, setChatMessage] = useState('');
+  const [deliveryUrl, setDeliveryUrl] = useState('');
+  const [paymentModalJob, setPaymentModalJob] = useState(null);
+
+  useEffect(() => {
+    if (!user) return;
+    fetchJobs();
+    fetchTalent();
+    refreshUserWallet();
+    if (user.role === 'admin') fetchAdminData();
+
+    const timer = setInterval(() => {
+      axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+      if (user.role === 'admin') fetchAdminData();
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [user?.role, user?._id]);
+
+  const refreshUserWallet = async () => {
+    if (!user?._id) return;
+    try {
+      const res = await axios.get(`${API_URL}/users/${user._id}`);
+      if (res.data) {
+        const updatedUser = { ...res.data, role: user.role };
+        setUser(updatedUser);
+        localStorage.setItem('user', JSON.stringify(updatedUser));
+      }
+    } catch (e) {}
+  };
+  const fetchJobs = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/jobs`);
+      setJobs(res.data);
+      if (activeOrderJob) {
+        const updated = res.data.find(j => j._id === activeOrderJob._id);
+        if (updated) setActiveOrderJob(updated);
+      }
+    } catch (e) {}
+  };
+
+  const fetchTalent = async () => {
+    try { const res = await axios.get(`${API_URL}/talent`); setTalentList(res.data); } catch (e) {}
+  };
+
+  const fetchAdminData = async () => {
+    try { const res = await axios.get(`${API_URL}/admin/dashboard`); setAdminData(res.data); } catch (e) {}
+  };
+
+  const handleAuth = async (e) => {
+    e.preventDefault();
+    try {
+      if (isLogin) {
+        const res = await axios.post(`${API_URL}/login`, {
+          email: formData.email, password: formData.password, selectedRole: formData.role
+        });
+        localStorage.setItem('user', JSON.stringify(res.data.user));
+        setUser(res.data.user);
+      } else {
+        await axios.post(`${API_URL}/register`, formData);
+        alert('Account created! Please login now.');
+        setIsLogin(true);
+      }
+    } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
+  };
+
+  const switchRoleInstantly = () => {
+    const nextRole = user.role === 'client' ? 'freelancer' : 'client';
+    const updated = { ...user, role: nextRole };
+    setUser(updated);
+    localStorage.setItem('user', JSON.stringify(updated));
+    setActiveTab('marketplace');
+  };
+
+  const logout = () => { localStorage.removeItem('user'); setUser(null); };
+
+  const handleAIHelper = async (type) => {
+    const title = type === 'job' ? newJob.title : selectedJob?.title;
+    if (!title || !title.trim()) { alert('Pehle "Project Title" likhein!'); return; }
+    setAiLoading(true);
+    try {
+      const prompt = type === 'job'
+        ? `Write a professional 3-sentence Upwork job description for: ${title}`
+        : `Write a winning 3-sentence Fiverr proposal for: ${title}`;
+      const res = await axios.post(`${API_URL}/ai/generate`, { prompt, type, title }, { timeout: 6000 });
+      const generatedText = res.data?.text || '';
+      if (type === 'job') setNewJob(prev => ({ ...prev, description: generatedText }));
+      else setProposalText(generatedText);
+    } catch (err) {
+      const fallbackText = type === 'job'
+        ? `We are seeking a skilled professional for "${title}". Clean code, clear communication, and timely delivery are essential.`
+        : `Hello! I have reviewed "${title}" and can deliver high-quality results on time with full revisions.`;
+      if (type === 'job') setNewJob(prev => ({ ...prev, description: fallbackText }));
+      else setProposalText(fallbackText);
+    } finally { setAiLoading(false); }
+  };
+
+  const createJob = async (e) => {
+    e.preventDefault();
+    await axios.post(`${API_URL}/jobs`, { ...newJob, clientId: user._id });
+    setNewJob({ title: '', description: '', budget: '', category: 'Dev & IT', subCategory: 'Full Stack Developers', deliveryDays: 3 });
+    fetchJobs(); alert('Project Published!');
+  };
+
+  const cancelJobClient = async (jobId) => {
+    if (!window.confirm('Cancel and remove this job?')) return;
+    const res = await axios.delete(`${API_URL}/jobs/${jobId}/cancel`);
+    alert(res.data.message); fetchJobs();
+  };
+
+  const inviteFreelancer = async (freelancerId, jobObj) => {
+    const res = await axios.post(`${API_URL}/users/${freelancerId}/invite`, {
+      jobId: jobObj._id, jobTitle: jobObj.title, clientName: user.name, budget: jobObj.budget
+    });
+    alert(res.data.message);
+  };
+
+  const updateProfile = async (profileData) => {
+    const res = await axios.put(`${API_URL}/users/${user._id}/profile`, profileData);
+    const updatedUser = { ...res.data, role: user.role };
+    setUser(updatedUser);
+    localStorage.setItem('user', JSON.stringify(updatedUser));
+    fetchTalent();
+    alert('Profile & Skills Updated Successfully!');
+  };
+  const submitProposal = async (e) => {
+    e.preventDefault();
+    await axios.post(`${API_URL}/jobs/${selectedJob._id}/apply`, {
+      freelancerId: user._id, freelancerName: user.name, coverLetter: proposalText, bidAmount
+    });
+    setSelectedJob(null); setProposalText(''); setBidAmount('');
+    fetchJobs(); alert('Proposal Submitted!');
+  };
+
+  const hireFreelancer = async (jobId, freelancerId, agreedBudget) => {
+    await axios.post(`${API_URL}/jobs/${jobId}/hire`, { freelancerId, agreedBudget });
+    fetchJobs(); setActiveTab('orders');
+    alert(`Freelancer Hired at PKR ${agreedBudget}!`);
+  };
+
+  const sendMessage = async (e) => {
+    e.preventDefault();
+    if (!chatMessage.trim()) return;
+    await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/message`, {
+      senderName: user.name, senderRole: user.role, text: chatMessage
+    });
+    setChatMessage(''); fetchJobs();
+  };
+
+  const deliverWork = async (e, customJobId, fileName) => {
+    e.preventDefault();
+    const targetId = customJobId || activeOrderJob?._id;
+    await axios.post(`${API_URL}/jobs/${targetId}/deliver`, { deliveryLink: deliveryUrl, fileName });
+    setDeliveryUrl(''); fetchJobs(); alert('Work Delivered to Client!');
+  };
+
+  const sendSupportMessage = async (text) => {
+    if (!text.trim()) return;
+    await axios.post(`${API_URL}/users/${user._id}/support`, { sender: user.name, text });
+    refreshUserWallet();
+  };
+
+  const processDummyPayment = async (rating) => {
+    const res = await axios.post(`${API_URL}/jobs/${paymentModalJob._id}/complete-and-pay`, { rating });
+    alert(res.data.message);
+    setPaymentModalJob(null); setActiveOrderJob(null);
+    fetchJobs(); fetchTalent(); refreshUserWallet();
+  };
+
+  const handleWithdraw = async (amount, method) => {
+    try {
+      const res = await axios.post(`${API_URL}/users/${user._id}/withdraw`, { amount });
+      alert(`${res.data.message} Sent to ${method}.`); refreshUserWallet();
+    } catch (err) { alert(err.response?.data?.message || 'Withdrawal failed'); }
+  };
+
+  const deleteJobAdmin = async (id) => { await axios.delete(`${API_URL}/admin/jobs/${id}`); fetchAdminData(); };
+  const toggleBanUser = async (id) => { await axios.put(`${API_URL}/admin/users/${id}/toggle-ban`); fetchAdminData(); };
+  const deleteUserAdmin = async (id) => { await axios.delete(`${API_URL}/admin/users/${id}`); fetchAdminData(); };
+
+  if (!user) return <AuthScreen isLogin={isLogin} setIsLogin={setIsLogin} formData={formData} setFormData={setFormData} handleAuth={handleAuth} />;
+
+  const navItems = user.role === 'admin'
+    ? [{ id: 'marketplace', label: 'Admin Dashboard' }]
+    : [
+        { id: 'marketplace', label: user.role === 'client' ? 'Client Hub' : 'Explore & Find Work' },
+        { id: 'orders', label: 'Active Order Chat' },
+        { id: 'talent', label: user.role === 'client' ? 'Talent & Wallet' : 'My Profile & Wallet' }
+      ];
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col justify-between">
+      <div>
+        <Navbar user={user} activeTab={activeTab} setActiveTab={setActiveTab}
+          switchRoleInstantly={switchRoleInstantly} logout={logout} navItems={navItems} />
+
+        <main className="max-w-7xl mx-auto p-4 sm:p-6">
+          {user.role === 'admin' && (
+            <AdminDashboard adminData={adminData} deleteJobAdmin={deleteJobAdmin} toggleBanUser={toggleBanUser} deleteUserAdmin={deleteUserAdmin} />
+          )}
+
+          {user.role !== 'admin' && activeTab === 'orders' && (
+            <OrderRoom user={user} jobs={jobs} activeOrderJob={activeOrderJob} setActiveOrderJob={setActiveOrderJob}
+              chatMessage={chatMessage} setChatMessage={setChatMessage} sendMessage={sendMessage}
+              deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl} deliverWork={deliverWork} setPaymentModalJob={setPaymentModalJob} />
+          )}
+
+          {user.role !== 'admin' && activeTab === 'talent' && (
+            <TalentHub talentList={talentList} user={user} handleWithdraw={handleWithdraw} updateProfile={updateProfile} />
+          )}
+
+          {user.role === 'client' && activeTab === 'marketplace' && (
+            <Marketplace user={user} categories={CATEGORIES} newJob={newJob} setNewJob={setNewJob} createJob={createJob}
+              handleAIHelper={handleAIHelper} aiLoading={aiLoading} jobs={jobs} talentList={talentList}
+              inviteFreelancer={inviteFreelancer} hireFreelancer={hireFreelancer} cancelJobClient={cancelJobClient}
+              setActiveOrderJob={setActiveOrderJob} setActiveTab={setActiveTab} setPaymentModalJob={setPaymentModalJob} />
+          )}
+
+          {user.role === 'freelancer' && activeTab === 'marketplace' && (
+            <FreelancerHub user={user} jobs={jobs} setSelectedJob={setSelectedJob} setActiveOrderJob={setActiveOrderJob}
+              setActiveTab={setActiveTab} deliverWork={deliverWork} deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl}
+              sendSupportMessage={sendSupportMessage} />
+          )}
+        </main>
+      </div>
+
+      <Footer />
+
+      <Modals selectedJob={selectedJob} setSelectedJob={setSelectedJob} submitProposal={submitProposal}
+        proposalText={proposalText} setProposalText={setProposalText} handleAIHelper={handleAIHelper}
+        aiLoading={aiLoading} bidAmount={bidAmount} setBidAmount={setBidAmount}
+        paymentModalJob={paymentModalJob} setPaymentModalJob={setPaymentModalJob} processDummyPayment={processDummyPayment} />
+    </div>
+  );
+}

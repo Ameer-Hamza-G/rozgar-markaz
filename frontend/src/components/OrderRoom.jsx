@@ -1,0 +1,154 @@
+import React, { useState } from 'react';
+import { Send, ExternalLink, Upload, Download, FileText } from 'lucide-react';
+
+export default function OrderRoom({ 
+  user, jobs, activeOrderJob, setActiveOrderJob, 
+  chatMessage, setChatMessage, sendMessage, 
+  deliveryUrl, setDeliveryUrl, deliverWork, setPaymentModalJob 
+}) {
+  const [selectedFile, setSelectedFile] = useState(null);
+
+  const myContracts = jobs.filter(
+    j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
+  );
+
+  const handleFileChange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('File size 10MB se kam rakhein!');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setSelectedFile({ name: file.name, dataUrl: reader.result });
+      setDeliveryUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const onDeliverSubmit = (e) => {
+    e.preventDefault();
+    deliverWork(e, activeOrderJob._id, selectedFile?.name);
+    setSelectedFile(null);
+  };
+
+  // Check if deliveryLink contains a file ("fileName|||dataUrl")
+  const hasUploadedFile = activeOrderJob?.deliveryLink?.includes('|||');
+  const [uploadedFileName, uploadedFileData] = hasUploadedFile
+    ? activeOrderJob.deliveryLink.split('|||')
+    : [null, activeOrderJob?.deliveryLink];
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
+        <h2 className="font-black text-lg">Your Active Contracts</h2>
+        {myContracts.length === 0 && <p className="text-xs text-gray-400">No active contracts yet.</p>}
+        {myContracts.map(job => (
+          <div key={job._id} onClick={() => setActiveOrderJob(job)}
+            className={`p-4 rounded-xl border cursor-pointer transition ${activeOrderJob?._id === job._id ? 'border-emerald-600 bg-emerald-50/50' : 'hover:bg-slate-50'}`}>
+            <div className="flex justify-between items-start gap-2">
+              <h3 className="font-bold text-sm">{job.title}</h3>
+              <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-900 text-white">{job.status}</span>
+            </div>
+            <p className="text-xs text-gray-500 mt-1">Agreed Budget: PKR {job.budget}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
+        {!activeOrderJob ? (
+          <div className="text-center py-20 text-gray-400 text-sm">Select an active contract from the left to open the Order Room & File Delivery.</div>
+        ) : (
+          <div className="space-y-6">
+            <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-2">
+              <div>
+                <h2 className="text-xl font-black">{activeOrderJob.title}</h2>
+                <p className="text-xs text-gray-500">Client: {activeOrderJob.clientId?.name} • Freelancer: {activeOrderJob.assignedFreelancer?.name}</p>
+              </div>
+              <span className="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full text-xs font-bold uppercase">
+                {activeOrderJob.status}
+              </span>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-4 h-60 overflow-y-auto space-y-3 border">
+              {activeOrderJob.messages?.length === 0 && <p className="text-xs text-center text-gray-400 mt-20">Discuss project details here...</p>}
+              {activeOrderJob.messages?.map((m, i) => (
+                <div key={i} className={`flex flex-col ${m.senderName === user.name ? 'items-end' : 'items-start'}`}>
+                  <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole}) • {m.time}</span>
+                  <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${m.senderName === user.name ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
+                    {m.text}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <form onSubmit={sendMessage} className="flex gap-2">
+              <input type="text" placeholder="Type a message..." className="flex-1 p-3 border rounded-xl text-sm"
+                value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
+              <button className="bg-slate-900 text-white px-5 rounded-xl font-bold flex items-center gap-1 text-sm">
+                <Send className="w-4 h-4" /> Send
+              </button>
+            </form>
+
+            {/* WORK DELIVERY (FILE UPLOAD + LINK) */}
+            <div className="border-t pt-4 space-y-3">
+              {user.role === 'freelancer' && activeOrderJob.status === 'in-progress' && (
+                <form onSubmit={onDeliverSubmit} className="bg-slate-50 p-4 rounded-2xl border space-y-3">
+                  <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work (Upload File or Paste Link)</p>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <label className="flex-1 cursor-pointer border-2 border-dashed border-emerald-400 bg-white hover:bg-emerald-50 p-3 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-700">
+                      <Upload className="w-4 h-4" />
+                      {selectedFile ? selectedFile.name : 'Choose Project File (ZIP, PDF, PNG, Code)'}
+                      <input type="file" className="hidden" onChange={handleFileChange} />
+                    </label>
+                    <input type="text" placeholder="Or paste GitHub / Drive URL..."
+                      className="flex-1 p-3 border rounded-xl text-xs bg-white"
+                      value={selectedFile ? '' : deliveryUrl}
+                      onChange={e => { setSelectedFile(null); setDeliveryUrl(e.target.value); }} />
+                  </div>
+                  <button disabled={!deliveryUrl} className="w-full bg-emerald-600 disabled:bg-gray-300 text-white py-2.5 rounded-xl font-bold text-xs">
+                    Deliver Completed Work Now
+                  </button>
+                </form>
+              )}
+
+              {activeOrderJob.deliveryLink && (
+                <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <p className="text-xs font-bold text-blue-800 uppercase flex items-center gap-1">
+                      <FileText className="w-4 h-4" /> Delivered Work Attachment
+                    </p>
+                    {hasUploadedFile ? (
+                      <a href={uploadedFileData} download={uploadedFileName}
+                        className="mt-1.5 inline-flex items-center gap-1.5 bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">
+                        <Download className="w-3.5 h-3.5" /> Download {uploadedFileName}
+                      </a>
+                    ) : (
+                      <a href={uploadedFileData} target="_blank" rel="noreferrer" className="text-sm text-blue-600 underline flex items-center gap-1 mt-1">
+                        {uploadedFileData} <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                  {user.role === 'client' && activeOrderJob.status !== 'completed' && (
+                    <button onClick={() => setPaymentModalJob(activeOrderJob)}
+                      className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                      Approve, Pay & Rate (5★)
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {user.role === 'client' && activeOrderJob.status === 'in-progress' && (
+                <button onClick={() => setPaymentModalJob(activeOrderJob)}
+                  className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                  Release Payment & Rate Early
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

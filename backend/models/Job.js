@@ -1,0 +1,29 @@
+const mongoose = require('mongoose');
+
+const jobSchema = new mongoose.Schema({
+  title: { type: String, required: true },
+  description: { type: String, required: true },
+  budget: { type: Number, required: true },
+  category: { type: String, default: 'Dev & IT' },
+  subCategory: { type: String, default: 'Full Stack Developers' },
+  deliveryDays: { type: Number, default: 3 },
+  clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  assignedFreelancer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  status: { type: String, enum: ['open', 'in-progress', 'delivered', 'completed'], default: 'open' },
+  deliveryLink: { type: String, default: '' },
+  proposals: [{
+    freelancerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    freelancerName: String,
+    coverLetter: String,
+    bidAmount: Number
+  }],
+  messages: [{
+    senderName: String,
+    senderRole: String,
+    text: String,
+    time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+  }],
+  createdAt: { type: Date, default: Date.now }
+});
+
+module.exports = mongoose.model('Job', jobSchema);
