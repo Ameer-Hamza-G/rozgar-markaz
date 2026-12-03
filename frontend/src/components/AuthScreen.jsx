@@ -1,191 +1,352 @@
-import React, { useState, useEffect } from 'react';
-import { Briefcase, Eye, EyeOff, KeyRound } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import axios from 'axios';
+import AuthScreen from './components/AuthScreen';
+import AdminDashboard from './components/AdminDashboard';
+import OrderRoom from './components/OrderRoom';
+import Marketplace from './components/Marketplace';
+import FreelancerHub from './components/FreelancerHub';
+import TalentHub from './components/TalentHub';
+import Modals from './components/Modals';
+import { Navbar, Footer } from './components/NavbarAndFooter';
 
-export default function AuthScreen({
-  isLogin, setIsLogin, formData, setFormData, handleAuth, enterGuestMode, handleForgotPassword
-}) {
-  const [activeAuthTab, setActiveAuthTab] = useState(isLogin ? 'signin' : 'signup');
-  const [showPassword, setShowPassword] = useState(false);
-  const [showForgotModal, setShowForgotModal] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetNewPass, setResetNewPass] = useState('');
+const API_URL = 'https://vercel.app';
+const CATEGORIES = [
+  'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
+  'Marketing', 'Data & Analytics', 'Writing & Content'
+];
 
-  // Jab bhi user logout kare, automatic Sign In tab active ho jaye
+export default function App() {
+  const [user, setUser] = useState(JSON.parse(localStorage.getItem('user')) || null);
+  const isLoggedOutRef = useRef(!localStorage.getItem('user'));
+  const [isLogin, setIsLogin] = useState(true);
+  const [formData, setFormData] = useState({ name: '', email: '', password: '', role: 'freelancer' });
+  const [jobs, setJobs] = useState([]);
+  const [talentList, setTalentList] = useState([]);
+  const [adminData, setAdminData] = useState(null);
+  const [activeTab, setActiveTab] = useState('marketplace');
+  const [newJob, setNewJob] = useState({ title: '', description: '', budget: '', category: 'Dev & IT', subCategory: 'Full Stack Developers', deliveryDays: 3 });
+  const [aiLoading, setAiLoading] = useState(false);
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [proposalText, setProposalText] = useState('');
+  const [bidAmount, setBidAmount] = useState('');
+  const [activeOrderJob, setActiveOrderJob] = useState(null);
+  const [chatMessage, setChatMessage] = useState('');
+  const [deliveryUrl, setDeliveryUrl] = useState('');
+  const [paymentModalJob, setPaymentModalJob] = useState(null);
+
   useEffect(() => {
-    if (isLogin && activeAuthTab === 'signup') {
-      setActiveAuthTab('signin');
+    if (!user) return;
+    isLoggedOutRef.current = false;
+    fetchJobs();
+    fetchTalent();
+    if (!user.isGuest) {
+      refreshUserWallet();
+      if (user.role === 'admin') fetchAdminData();
     }
-  }, [isLogin]);
 
-  const handleTabSwitch = (tab) => {
-    setActiveAuthTab(tab);
-    if (tab === 'signin') {
-      setIsLogin(true);
-      if (formData.role === 'admin') setFormData({ ...formData, role: 'freelancer' });
-    } else if (tab === 'signup') {
-      setIsLogin(false);
-      setFormData({ ...formData, role: 'freelancer' });
-    } else if (tab === 'admin') {
-      setIsLogin(true);
-      setFormData({ ...formData, role: 'admin' });
+    const liveSyncInterval = setInterval(() => {
+      if (isLoggedOutRef.current) return;
+      fetchJobs();
+      fetchTalent();
+      if (!user.isGuest) {
+        refreshUserWallet();
+        if (user.role === 'admin') fetchAdminData();
+      }
+    }, 3000);
+
+    let heartbeatInterval;
+    const markOffline = () => {
+      if (user?._id && !user.isGuest) {
+        navigator.sendBeacon(`${API_URL}/users/${user._id}/offline`);
+      }
+    };
+
+    if (!user.isGuest && user._id) {
+      axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+      heartbeatInterval = setInterval(() => {
+        if (!isLoggedOutRef.current) {
+          axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+        }
+      }, 10000);
+      window.addEventListener('beforeunload', markOffline);
     }
+
+    return () => {
+      clearInterval(liveSyncInterval);
+      if (heartbeatInterval) clearInterval(heartbeatInterval);
+      window.removeEventListener('beforeunload', markOffline);
+    };
+  }, [user?.role, user?._id, user?.isGuest]);
+  const refreshUserWallet = async () => {
+    if (!user?._id || user.isGuest || isLoggedOutRef.current) return;
+    try {
+      const res = await axios.get(`${API_URL}/users/${user._id}`);
+      if (res.data && !isLoggedOutRef.current && localStorage.getItem('user')) {
+        const updatedUser = { ...res.data, role: user.role };
+        setUser(updatedUser);
+        localStorage.setItem('user', JSON.stringify(updatedUser));
+      }
+    } catch (e) {}
   };
 
+  const fetchJobs = async () => {
+    if (isLoggedOutRef.current) return;
+    try {
+      const res = await axios.get(`${API_URL}/jobs`);
+      if (isLoggedOutRef.current) return;
+      setJobs(res.data);
+      setActiveOrderJob(prev => {
+        if (!prev) return null;
+        return res.data.find(j => j._id === prev._id) || prev;
+      });
+    } catch (e) {}
+  };
 
-  const onResetSubmit = (e) => {
+  const fetchTalent = async () => {
+    if (isLoggedOutRef.current) return;
+    try { const res = await axios.get(`${API_URL}/talent`); if (!isLoggedOutRef.current) setTalentList(res.data); } catch (e) {}
+  };
+
+  const fetchAdminData = async () => {
+    if (isLoggedOutRef.current) return;
+    try { const res = await axios.get(`${API_URL}/admin/dashboard`); if (!isLoggedOutRef.current) setAdminData(res.data); } catch (e) {}
+  };
+
+  const handleAuth = async (e) => {
     e.preventDefault();
-    handleForgotPassword(resetEmail, resetNewPass);
-    setShowForgotModal(false);
-    setResetEmail('');
-    setResetNewPass('');
+    try {
+      if (isLogin) {
+        const res = await axios.post(`${API_URL}/login`, {
+          email: formData.email.trim(),
+          password: formData.password,
+          selectedRole: formData.role
+        });
+        isLoggedOutRef.current = false;
+        localStorage.setItem('user', JSON.stringify(res.data.user));
+        setUser(res.data.user);
+      } else {
+        await axios.post(`${API_URL}/register`, {
+          name: formData.name,
+          email: formData.email.trim(),
+          password: formData.password,
+          role: formData.role
+        });
+        const loginRes = await axios.post(`${API_URL}/login`, {
+          email: formData.email.trim(),
+          password: formData.password,
+          selectedRole: formData.role
+        });
+        isLoggedOutRef.current = false;
+        localStorage.setItem('user', JSON.stringify(loginRes.data.user));
+        setUser(loginRes.data.user);
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Authentication failed');
+    }
   };
+
+  const enterGuestMode = () => {
+    isLoggedOutRef.current = false;
+    setUser({ _id: 'guest', name: 'Guest Visitor', email: 'guest@rozgarmarkaz.com', role: 'freelancer', isGuest: true, walletBalance: 0 });
+  };
+
+  const handleForgotPassword = async (email, newPassword) => {
+    try {
+      const res = await axios.post(`${API_URL}/forgot-password`, { email, newPassword });
+      alert(res.data.message);
+    } catch (err) { alert(err.response?.data?.message || 'Failed to reset password'); }
+  };
+
+  const changeAdminPassword = async (oldPassword, newPassword) => {
+    try {
+      const res = await axios.post(`${API_URL}/admin/change-password`, { adminId: user._id, oldPassword, newPassword });
+      alert(res.data.message);
+    } catch (err) { alert(err.response?.data?.message || 'Password update failed'); }
+  };
+
+  const switchRoleInstantly = () => {
+    if (user.isGuest) { alert('Please Sign In first to switch roles!'); logout(); return; }
+    const nextRole = user.role === 'client' ? 'freelancer' : 'client';
+    const updated = { ...user, role: nextRole };
+    setUser(updated);
+    localStorage.setItem('user', JSON.stringify(updated));
+    setActiveTab('marketplace');
+  };
+
+  const logout = () => {
+    isLoggedOutRef.current = true;
+    const uid = user?._id;
+    const wasGuest = user?.isGuest;
+    localStorage.removeItem('user');
+    setIsLogin(true);
+    setUser(null);
+    if (uid && !wasGuest) {
+      axios.post(`${API_URL}/users/${uid}/offline`).catch(() => {});
+    }
+  };
+
+  const handleAIHelper = async (type) => {
+    const title = type === 'job' ? newJob.title : selectedJob?.title;
+    if (!title || !title.trim()) { alert('Pehle "Project Title" likhein!'); return; }
+    setAiLoading(true);
+    try {
+      const prompt = type === 'job'
+        ? `Write a professional 3-sentence Upwork job description for: ${title}`
+        : `Write a winning 3-sentence Fiverr proposal for: ${title}`;
+      const res = await axios.post(`${API_URL}/ai/generate`, { prompt, type, title }, { timeout: 6000 });
+      const generatedText = res.data?.text || '';
+      if (type === 'job') setNewJob(prev => ({ ...prev, description: generatedText }));
+      else setProposalText(generatedText);
+    } catch (err) {
+      const fallbackText = type === 'job'
+        ? `We are seeking a skilled professional for "${title}". Clean code, clear communication, and timely delivery are essential.`
+        : `Hello! I have reviewed "${title}" and can deliver high-quality results on time with full revisions.`;
+      if (type === 'job') setNewJob(prev => ({ ...prev, description: fallbackText }));
+      else setProposalText(fallbackText);
+    } finally { setAiLoading(false); }
+  };
+  const createJob = async (e) => {
+    e.preventDefault();
+    if (user.isGuest) { alert('Please Sign In to post a job!'); logout(); return; }
+    await axios.post(`${API_URL}/jobs`, { ...newJob, clientId: user._id });
+    setNewJob({ title: '', description: '', budget: '', category: 'Dev & IT', subCategory: 'Full Stack Developers', deliveryDays: 3 });
+    fetchJobs(); alert('Project Published!');
+  };
+
+  const cancelJobClient = async (jobId) => {
+    if (!window.confirm('Cancel and remove this job?')) return;
+    const res = await axios.delete(`${API_URL}/jobs/${jobId}/cancel`);
+    alert(res.data.message); fetchJobs();
+  };
+
+  const inviteFreelancer = async (freelancerId, jobObj) => {
+    const res = await axios.post(`${API_URL}/users/${freelancerId}/invite`, {
+      jobId: jobObj._id, jobTitle: jobObj.title, clientName: user.name, budget: jobObj.budget
+    });
+    alert(res.data.message);
+  };
+
+  const updateProfile = async (profileData) => {
+    if (user.isGuest) { alert('Please Sign In first!'); logout(); return; }
+    const res = await axios.put(`${API_URL}/users/${user._id}/profile`, profileData);
+    const updatedUser = { ...res.data, role: user.role };
+    setUser(updatedUser);
+    localStorage.setItem('user', JSON.stringify(updatedUser));
+    fetchTalent(); alert('Profile & Skills Updated!');
+  };
+
+  const submitProposal = async (e) => {
+    e.preventDefault();
+    if (user.isGuest) { alert('Please Sign In to submit a proposal!'); logout(); return; }
+    await axios.post(`${API_URL}/jobs/${selectedJob._id}/apply`, {
+      freelancerId: user._id, freelancerName: user.name, coverLetter: proposalText, bidAmount
+    });
+    setSelectedJob(null); setProposalText(''); setBidAmount('');
+    fetchJobs(); alert('Proposal Submitted!');
+  };
+
+  const hireFreelancer = async (jobId, freelancerId, agreedBudget) => {
+    await axios.post(`${API_URL}/jobs/${jobId}/hire`, { freelancerId, agreedBudget });
+    fetchJobs(); setActiveTab('orders');
+    alert(`Freelancer Hired at PKR ${agreedBudget}!`);
+  };
+
+  const sendMessage = async (e) => {
+    e.preventDefault();
+    if (!chatMessage.trim()) return;
+    await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/message`, {
+      senderName: user.name, senderRole: user.role, text: chatMessage
+    });
+    setChatMessage(''); fetchJobs();
+  };
+
+  const deliverWork = async (e, customJobId, fileName) => {
+    e.preventDefault();
+    const targetId = customJobId || activeOrderJob?._id;
+    await axios.post(`${API_URL}/jobs/${targetId}/deliver`, { deliveryLink: deliveryUrl, fileName });
+    setDeliveryUrl(''); fetchJobs(); alert('Work Delivered to Client!');
+  };
+
+  const sendSupportMessage = async (text) => {
+    if (!text.trim() || user.isGuest) return;
+    await axios.post(`${API_URL}/users/${user._id}/support`, { sender: user.name, text });
+    refreshUserWallet();
+  };
+
+  const processDummyPayment = async (rating) => {
+    const res = await axios.post(`${API_URL}/jobs/${paymentModalJob._id}/complete-and-pay`, { rating });
+    alert(res.data.message);
+    setPaymentModalJob(null); setActiveOrderJob(null);
+    fetchJobs(); fetchTalent(); refreshUserWallet();
+  };
+
+  const handleWithdraw = async (amount, method) => {
+    try {
+      const res = await axios.post(`${API_URL}/users/${user._id}/withdraw`, { amount });
+      alert(`${res.data.message} Sent to ${method}.`); refreshUserWallet();
+    } catch (err) { alert(err.response?.data?.message || 'Withdrawal failed'); }
+  };
+
+  const deleteJobAdmin = async (id) => { await axios.delete(`${API_URL}/admin/jobs/${id}`); fetchAdminData(); };
+  const toggleBanUser = async (id) => { await axios.put(`${API_URL}/admin/users/${id}/toggle-ban`); fetchAdminData(); };
+  const deleteUserAdmin = async (id) => { await axios.delete(`${API_URL}/admin/users/${id}`); fetchAdminData(); };
+
+  if (!user) return (
+    <AuthScreen isLogin={isLogin} setIsLogin={setIsLogin} formData={formData} setFormData={setFormData}
+      handleAuth={handleAuth} enterGuestMode={enterGuestMode} handleForgotPassword={handleForgotPassword} />
+  );
+
+  const navItems = user.role === 'admin'
+    ? [{ id: 'marketplace', label: 'Admin Dashboard' }]
+    : [
+        { id: 'marketplace', label: user.role === 'client' ? 'Client Hub' : 'Explore & Find Work' },
+        { id: 'orders', label: 'Active Order Chat' },
+        { id: 'talent', label: user.role === 'client' ? 'Talent & Wallet' : 'My Profile & Wallet' }
+      ];
+
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-between text-white">
-      <header className="border-b border-slate-800 px-6 sm:px-8 py-4 flex justify-between items-center">
-        <div className="flex items-center gap-2">
-          <div className="bg-emerald-500 p-2 rounded-lg text-slate-950"><Briefcase className="w-6 h-6" /></div>
-          <span className="text-2xl font-black">Rozgar<span className="text-emerald-400">Markaz</span></span>
-        </div>
-        <div className="text-xs sm:text-sm text-slate-400 hidden sm:block">Pakistan's #1 AI Freelancing Marketplace</div>
-      </header>
+    <div className="min-h-screen bg-slate-100 flex flex-col justify-between">
+      <div>
+        <Navbar user={user} activeTab={activeTab} setActiveTab={setActiveTab}
+          switchRoleInstantly={switchRoleInstantly} logout={logout} navItems={navItems} />
 
-      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-12 items-center p-6 sm:p-8">
-        <div className="space-y-6">
-          <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-4 py-1.5 rounded-full text-xs font-bold uppercase">
-            One Account • Dual Mode Access
-          </span>
-          <h1 className="text-4xl sm:text-5xl font-extrabold leading-tight">
-            Work as a <span className="text-emerald-400">Freelancer</span> or Hire as a <span className="text-teal-300">Client</span>.
-          </h1>
-          <p className="text-slate-400 text-base sm:text-lg">
-            Switch roles anytime with a single email. Smart bid negotiation, real-time order chat, AI proposals & secure escrow.
-          </p>
-        </div>
-
-        <div className="bg-white text-slate-900 rounded-3xl shadow-2xl p-6 sm:p-8 max-w-md w-full mx-auto">
-          {/* 3 TOP TABS: SIGN IN | CREATE ACCOUNT | ADMIN */}
-          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1.5 rounded-2xl mb-6">
-            <button type="button" onClick={() => handleTabSwitch('signin')}
-              className={`py-2.5 rounded-xl text-xs font-black transition ${activeAuthTab === 'signin' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-900'}`}>
-              Sign In
-            </button>
-            <button type="button" onClick={() => handleTabSwitch('signup')}
-              className={`py-2.5 rounded-xl text-xs font-black transition ${activeAuthTab === 'signup' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-900'}`}>
-              Create Account
-            </button>
-            <button type="button" onClick={() => handleTabSwitch('admin')}
-              className={`py-2.5 rounded-xl text-xs font-black transition ${activeAuthTab === 'admin' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-900'}`}>
-              Admin
-            </button>
-          </div>
-
-          <form onSubmit={handleAuth} className="space-y-4">
-            {activeAuthTab === 'signup' && (
-              <div>
-                <label className="text-[11px] font-bold uppercase text-slate-500">Full Name</label>
-                <input type="text" placeholder="Enter your full name" required
-                  className="w-full p-3.5 border rounded-xl bg-slate-50 text-sm mt-1"
-                  onChange={e => setFormData({ ...formData, name: e.target.value })} />
-              </div>
-            )}
-
-            {activeAuthTab !== 'admin' && (
-              <div>
-                <label className="text-[11px] font-bold uppercase text-slate-500">Continue As</label>
-                <div className="grid grid-cols-2 gap-2 mt-1">
-                  <button type="button" onClick={() => setFormData({ ...formData, role: 'freelancer' })}
-                    className={`py-2.5 rounded-xl text-xs font-bold border transition ${formData.role === 'freelancer' ? 'bg-emerald-50 border-emerald-600 text-emerald-800' : 'bg-slate-50 text-slate-600'}`}>
-                    Freelancer (Work)
-                  </button>
-                  <button type="button" onClick={() => setFormData({ ...formData, role: 'client' })}
-                    className={`py-2.5 rounded-xl text-xs font-bold border transition ${formData.role === 'client' ? 'bg-emerald-50 border-emerald-600 text-emerald-800' : 'bg-slate-50 text-slate-600'}`}>
-                    Client (Hire)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="text-[11px] font-bold uppercase text-slate-500">Email</label>
-              <input type="email" placeholder="example@gmail.com" required
-                className="w-full p-3.5 border rounded-xl bg-slate-50 text-sm mt-1"
-                onChange={e => setFormData({ ...formData, email: e.target.value })} />
-            </div>
-
-            <div>
-              <label className="text-[11px] font-bold uppercase text-slate-500">Password</label>
-              <div className="relative mt-1">
-                <input type={showPassword ? 'text' : 'password'} placeholder="••••••••••••" required
-                  className="w-full p-3.5 pr-11 border rounded-xl bg-slate-50 text-sm"
-                  onChange={e => setFormData({ ...formData, password: e.target.value })} />
-                <button type="button" onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-700">
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
-            </div>
-
-            <button className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 rounded-xl text-sm transition shadow-lg shadow-emerald-600/20">
-              {activeAuthTab === 'signup' ? 'Create Account' : activeAuthTab === 'admin' ? 'Sign In as Admin' : 'Sign In'}
-            </button>
-          </form>
-
-          {activeAuthTab === 'signin' && (
-            <div className="text-center mt-4">
-              <button type="button" onClick={() => setShowForgotModal(true)}
-                className="text-xs font-bold text-emerald-600 hover:underline">
-                Forgot your password?
-              </button>
-            </div>
+        <main className="max-w-7xl mx-auto p-4 sm:p-6">
+          {user.role === 'admin' && (
+            <AdminDashboard adminData={adminData} deleteJobAdmin={deleteJobAdmin} toggleBanUser={toggleBanUser}
+              deleteUserAdmin={deleteUserAdmin} changeAdminPassword={changeAdminPassword} />
           )}
 
-          {activeAuthTab === 'admin' && (
-            <div className="mt-4 p-2.5 bg-slate-100 rounded-xl text-xs text-center text-slate-500">
-              Default Admin: <b>admin@rozgarmarkaz.com</b>
-            </div>
+          {user.role !== 'admin' && activeTab === 'orders' && (
+            <OrderRoom user={user} jobs={jobs} activeOrderJob={activeOrderJob} setActiveOrderJob={setActiveOrderJob}
+              chatMessage={chatMessage} setChatMessage={setChatMessage} sendMessage={sendMessage}
+              deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl} deliverWork={deliverWork} setPaymentModalJob={setPaymentModalJob} />
           )}
 
-          {activeAuthTab !== 'admin' && (
-            <>
-              <div className="flex items-center gap-3 my-5">
-                <div className="h-px bg-slate-200 flex-1"></div>
-                <span className="text-[11px] font-bold text-slate-400 uppercase">OR</span>
-                <div className="h-px bg-slate-200 flex-1"></div>
-              </div>
-
-              <button type="button" onClick={enterGuestMode}
-                className="w-full border-2 border-slate-200 hover:border-emerald-600 text-slate-800 font-bold py-3 rounded-xl text-xs transition">
-                Continue in Guest Mode (Browse Only)
-              </button>
-              <p className="text-[11px] text-center text-slate-400 mt-2">
-                Guests can browse everything. Signing in is required to apply or post jobs.
-              </p>
-            </>
+          {user.role !== 'admin' && activeTab === 'talent' && (
+            <TalentHub talentList={talentList} user={user} handleWithdraw={handleWithdraw} updateProfile={updateProfile} />
           )}
-        </div>
+
+          {user.role === 'client' && activeTab === 'marketplace' && (
+            <Marketplace user={user} categories={CATEGORIES} newJob={newJob} setNewJob={setNewJob} createJob={createJob}
+              handleAIHelper={handleAIHelper} aiLoading={aiLoading} jobs={jobs} talentList={talentList}
+              inviteFreelancer={inviteFreelancer} hireFreelancer={hireFreelancer} cancelJobClient={cancelJobClient}
+              setActiveOrderJob={setActiveOrderJob} setActiveTab={setActiveTab} setPaymentModalJob={setPaymentModalJob} />
+          )}
+
+          {user.role === 'freelancer' && activeTab === 'marketplace' && (
+            <FreelancerHub user={user} jobs={jobs} setSelectedJob={setSelectedJob} setActiveOrderJob={setActiveOrderJob}
+              setActiveTab={setActiveTab} deliverWork={deliverWork} deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl}
+              sendSupportMessage={sendSupportMessage} />
+          )}
+        </main>
       </div>
 
-      {showForgotModal && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 text-slate-900">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
-            <h3 className="text-lg font-black flex items-center gap-2"><KeyRound className="w-5 h-5 text-emerald-600" /> Reset Password</h3>
-            <form onSubmit={onResetSubmit} className="space-y-3">
-              <input type="email" placeholder="Enter your registered email" required value={resetEmail}
-                onChange={e => setResetEmail(e.target.value)} className="w-full p-3 border rounded-xl text-sm" />
-              <input type="password" placeholder="Enter new password" required value={resetNewPass}
-                onChange={e => setResetNewPass(e.target.value)} className="w-full p-3 border rounded-xl text-sm" />
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowForgotModal(false)} className="px-4 py-2 text-xs text-gray-500 font-bold">Cancel</button>
-                <button className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">Update Password</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Footer />
 
-      <footer className="text-center py-4 text-xs text-slate-600 border-t border-slate-900">
-        © 2026 Rozgar Markaz — Enterprise Freelancing Platform
-      </footer>
+      <Modals selectedJob={selectedJob} setSelectedJob={setSelectedJob} submitProposal={submitProposal}
+        proposalText={proposalText} setProposalText={setProposalText} handleAIHelper={handleAIHelper}
+        aiLoading={aiLoading} bidAmount={bidAmount} setBidAmount={setBidAmount}
+        paymentModalJob={paymentModalJob} setPaymentModalJob={setPaymentModalJob} processDummyPayment={processDummyPayment} />
     </div>
   );
 }
