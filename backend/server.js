@@ -12,20 +12,42 @@ const Transaction = require('./models/Transaction');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '15mb' })); // File uploads ke liye 15MB limit
+app.use(express.json({ limit: '15mb' }));
 
-mongoose.connect(process.env.MONGO_URI)
-  .then(async () => {
-    console.log('MongoDB Connected Successfully');
-    const adminExists = await User.findOne({ role: 'admin' });
-    if (!adminExists) {
-      const hashedPassword = await bcrypt.hash('admin123', 10);
-      await User.create({
-        name: 'Super Admin', email: 'admin@rozgarmarkaz.com', password: hashedPassword, role: 'admin', walletBalance: 0
-      });
-    }
-  })
-  .catch(err => console.log('MongoDB Connection Error:', err.message));
+// Serverless MongoDB Connection (Vercel ke liye zaroori)
+let isConnected = false;
+const connectDB = async () => {
+  if (isConnected) return;
+  await mongoose.connect(process.env.MONGO_URI);
+  isConnected = true;
+
+  const adminExists = await User.findOne({ role: 'admin' });
+  if (!adminExists) {
+    const hashedPassword = await bcrypt.hash('admin123', 10);
+    await User.create({
+      name: 'Super Admin',
+      email: 'admin@rozgarmarkaz.com',
+      password: hashedPassword,
+      role: 'admin',
+      walletBalance: 0
+    });
+  }
+};
+
+// Har API call se pehle DB connect karein
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    res.status(500).json({ error: 'Database connection failed', details: err.message });
+  }
+});
+
+// Health Check Route
+app.get('/', (req, res) => {
+  res.json({ status: 'Rozgar Markaz API is Live & Connected!' });
+});
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
