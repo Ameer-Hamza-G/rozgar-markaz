@@ -1,14 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Briefcase, Eye, EyeOff, KeyRound } from 'lucide-react';
 
 export default function AuthScreen({
   isLogin, setIsLogin, formData, setFormData, handleAuth, enterGuestMode, handleForgotPassword
 }) {
-  const [activeAuthTab, setActiveAuthTab] = useState('signin'); // 'signin' | 'signup' | 'admin'
+  const [activeAuthTab, setActiveAuthTab] = useState(isLogin ? 'signin' : 'signup');
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetNewPass, setResetNewPass] = useState('');
+
+  // Jab bhi user logout kare, automatic Sign In tab active ho jaye
+  useEffect(() => {
+    if (isLogin && activeAuthTab === 'signup') {
+      setActiveAuthTab('signin');
+    }
+  }, [isLogin]);
 
   const handleTabSwitch = (tab) => {
     setActiveAuthTab(tab);
@@ -23,6 +30,7 @@ export default function AuthScreen({
       setFormData({ ...formData, role: 'admin' });
     }
   };
+
 
   const onResetSubmit = (e) => {
     e.preventDefault();
