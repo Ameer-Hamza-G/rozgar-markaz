@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
+const API_URL = 'https://vercel.app';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
@@ -33,7 +33,6 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
-  // REAL-TIME AUTO-SYNC (Bina page reload kiye har 4 seconds baad messages, jobs aur files update honge)
   useEffect(() => {
     if (!user) return;
     fetchJobs();
@@ -52,7 +51,6 @@ export default function App() {
       }
     }, 4000);
 
-    // Har 10 second baad Heartbeat + Tab band hone par foran Offline signal
     let heartbeatInterval;
     const markOffline = () => {
       if (user?._id && !user.isGuest) {
@@ -115,11 +113,21 @@ export default function App() {
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        await axios.post(`${API_URL}/register`, formData);
-        alert('Account created! Please Sign In now.');
-        setIsLogin(true);
+        const registerRes = await axios.post(`${API_URL}/register`, formData);
+        if (registerRes.data?.user) {
+          localStorage.setItem('user', JSON.stringify(registerRes.data.user));
+          setUser(registerRes.data.user);
+        } else {
+          const loginRes = await axios.post(`${API_URL}/login`, {
+            email: formData.email, password: formData.password, selectedRole: formData.role
+          });
+          localStorage.setItem('user', JSON.stringify(loginRes.data.user));
+          setUser(loginRes.data.user);
+        }
       }
-    } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
+    } catch (err) { 
+      alert(err.response?.data?.message || 'Authentication failed'); 
+    }
   };
 
   const enterGuestMode = () => {
