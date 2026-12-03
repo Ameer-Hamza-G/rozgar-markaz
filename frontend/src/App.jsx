@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://vercel.app';
+const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
@@ -33,7 +33,7 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
-  // FAST REAL-TIME SYNC (Har 2 second baad Client aur Freelancer dono ka data update hoga)
+  // REAL-TIME AUTO-SYNC (Bina page reload kiye har 4 seconds baad messages, jobs aur files update honge)
   useEffect(() => {
     if (!user) return;
     fetchJobs();
@@ -50,8 +50,9 @@ export default function App() {
         refreshUserWallet();
         if (user.role === 'admin') fetchAdminData();
       }
-    }, 2000);
+    }, 4000);
 
+    // Har 10 second baad Heartbeat + Tab band hone par foran Offline signal
     let heartbeatInterval;
     const markOffline = () => {
       if (user?._id && !user.isGuest) {
@@ -88,11 +89,10 @@ export default function App() {
   const fetchJobs = async () => {
     try {
       const res = await axios.get(`${API_URL}/jobs`);
-      const freshJobs = res.data;
-      setJobs(freshJobs);
+      setJobs(res.data);
       setActiveOrderJob(prev => {
         if (!prev) return null;
-        return freshJobs.find(j => j._id === prev._id) || prev;
+        return res.data.find(j => j._id === prev._id) || prev;
       });
     } catch (e) {}
   };
@@ -105,33 +105,22 @@ export default function App() {
     try { const res = await axios.get(`${API_URL}/admin/dashboard`); setAdminData(res.data); } catch (e) {}
   };
 
-    // SIGNUP PAR DIRECT AUTO-LOGIN + CLEAR ERROR MESSAGE
   const handleAuth = async (e) => {
     e.preventDefault();
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
-          password: formData.password,
-          selectedRole: formData.role
+          email: formData.email, password: formData.password, selectedRole: formData.role
         });
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        const res = await axios.post(`${API_URL}/register`, {
-          ...formData,
-          email: formData.email.trim()
-        });
-        const newUser = { ...res.data.user, role: formData.role };
-        localStorage.setItem('user', JSON.stringify(newUser));
-        setUser(newUser);
+        await axios.post(`${API_URL}/register`, formData);
+        alert('Account created! Please Sign In now.');
+        setIsLogin(true);
       }
-    } catch (err) {
-      const msg = err.response?.data?.message || err.message || 'Authentication failed';
-      alert(msg);
-    }
+    } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
   };
-
 
   const enterGuestMode = () => {
     setUser({ _id: 'guest', name: 'Guest Visitor', email: 'guest@rozgarmarkaz.com', role: 'freelancer', isGuest: true, walletBalance: 0 });
@@ -165,7 +154,6 @@ export default function App() {
       await axios.post(`${API_URL}/users/${user._id}/offline`).catch(() => {});
     }
     localStorage.removeItem('user');
-    setIsLogin(true);
     setUser(null);
   };
 
