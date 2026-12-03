@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
+const API_URL = 'https://vercel.app';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
@@ -33,7 +33,7 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
-  // REAL-TIME AUTO-SYNC (Bina page reload kiye har 4 seconds baad messages, jobs aur files update honge)
+  // FAST REAL-TIME SYNC (Har 2 second baad Client aur Freelancer dono ka data update hoga)
   useEffect(() => {
     if (!user) return;
     fetchJobs();
@@ -50,9 +50,8 @@ export default function App() {
         refreshUserWallet();
         if (user.role === 'admin') fetchAdminData();
       }
-    }, 4000);
+    }, 2000);
 
-    // Har 10 second baad Heartbeat + Tab band hone par foran Offline signal
     let heartbeatInterval;
     const markOffline = () => {
       if (user?._id && !user.isGuest) {
@@ -89,10 +88,11 @@ export default function App() {
   const fetchJobs = async () => {
     try {
       const res = await axios.get(`${API_URL}/jobs`);
-      setJobs(res.data);
+      const freshJobs = res.data;
+      setJobs(freshJobs);
       setActiveOrderJob(prev => {
         if (!prev) return null;
-        return res.data.find(j => j._id === prev._id) || prev;
+        return freshJobs.find(j => j._id === prev._id) || prev;
       });
     } catch (e) {}
   };
@@ -105,6 +105,7 @@ export default function App() {
     try { const res = await axios.get(`${API_URL}/admin/dashboard`); setAdminData(res.data); } catch (e) {}
   };
 
+  // SIGNUP PAR DIRECT AUTO-LOGIN
   const handleAuth = async (e) => {
     e.preventDefault();
     try {
@@ -115,9 +116,10 @@ export default function App() {
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        await axios.post(`${API_URL}/register`, formData);
-        alert('Account created! Please Sign In now.');
-        setIsLogin(true);
+        const res = await axios.post(`${API_URL}/register`, formData);
+        const newUser = { ...res.data.user, role: formData.role };
+        localStorage.setItem('user', JSON.stringify(newUser));
+        setUser(newUser);
       }
     } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
   };
@@ -154,6 +156,7 @@ export default function App() {
       await axios.post(`${API_URL}/users/${user._id}/offline`).catch(() => {});
     }
     localStorage.removeItem('user');
+    setIsLogin(true);
     setUser(null);
   };
 
