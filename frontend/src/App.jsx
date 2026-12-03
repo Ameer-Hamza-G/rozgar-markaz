@@ -49,7 +49,7 @@ export default function App() {
         refreshUserWallet();
         if (user.role === 'admin') fetchAdminData();
       }
-    }, 4000);
+    }, 2000);
 
     let heartbeatInterval;
     const markOffline = () => {
@@ -87,10 +87,11 @@ export default function App() {
   const fetchJobs = async () => {
     try {
       const res = await axios.get(`${API_URL}/jobs`);
-      setJobs(res.data);
+      const freshJobs = res.data;
+      setJobs(freshJobs);
       setActiveOrderJob(prev => {
         if (!prev) return null;
-        return res.data.find(j => j._id === prev._id) || prev;
+        return freshJobs.find(j => j._id === prev._id) || prev;
       });
     } catch (e) {}
   };
@@ -108,25 +109,26 @@ export default function App() {
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email, password: formData.password, selectedRole: formData.role
+          email: formData.email.trim(),
+          password: formData.password,
+          selectedRole: formData.role
         });
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        const registerRes = await axios.post(`${API_URL}/register`, formData);
-        if (registerRes.data?.user) {
-          localStorage.setItem('user', JSON.stringify(registerRes.data.user));
-          setUser(registerRes.data.user);
-        } else {
-          const loginRes = await axios.post(`${API_URL}/login`, {
-            email: formData.email, password: formData.password, selectedRole: formData.role
-          });
-          localStorage.setItem('user', JSON.stringify(loginRes.data.user));
-          setUser(loginRes.data.user);
-        }
+        const res = await axios.post(`${API_URL}/register`, {
+          name: formData.name,
+          email: formData.email.trim(),
+          password: formData.password,
+          role: formData.role
+        });
+        const newUser = { ...res.data.user, role: formData.role === 'client' ? 'client' : 'freelancer' };
+        localStorage.setItem('user', JSON.stringify(newUser));
+        setUser(newUser);
       }
-    } catch (err) { 
-      alert(err.response?.data?.message || 'Authentication failed'); 
+    } catch (err) {
+      const errorMsg = err.response?.data?.message || err.message || 'Server error';
+      alert(errorMsg);
     }
   };
 
@@ -162,6 +164,7 @@ export default function App() {
       await axios.post(`${API_URL}/users/${user._id}/offline`).catch(() => {});
     }
     localStorage.removeItem('user');
+    setIsLogin(true);
     setUser(null);
   };
 
