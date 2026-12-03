@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import AuthScreen from './components/AuthScreen';
 import AdminDashboard from './components/AdminDashboard';
@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
+const API_URL = 'https://vercel.app';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
@@ -17,6 +17,7 @@ const CATEGORIES = [
 
 export default function App() {
   const [user, setUser] = useState(JSON.parse(localStorage.getItem('user')) || null);
+  const sessionActiveRef = useRef(Boolean(localStorage.getItem('user')));
   const [isLogin, setIsLogin] = useState(true);
   const [formData, setFormData] = useState({ name: '', email: '', password: '', role: 'freelancer' });
   const [jobs, setJobs] = useState([]);
@@ -33,9 +34,9 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
-  // REAL-TIME AUTO-SYNC (Bina page reload kiye har 4 seconds baad messages, jobs aur files update honge)
   useEffect(() => {
     if (!user) return;
+    sessionActiveRef.current = true;
     fetchJobs();
     fetchTalent();
     if (!user.isGuest) {
@@ -44,6 +45,7 @@ export default function App() {
     }
 
     const liveSyncInterval = setInterval(() => {
+      if (!sessionActiveRef.current) return;
       fetchJobs();
       fetchTalent();
       if (!user.isGuest) {
@@ -52,7 +54,6 @@ export default function App() {
       }
     }, 4000);
 
-    // Har 10 second baad Heartbeat + Tab band hone par foran Offline signal
     let heartbeatInterval;
     const markOffline = () => {
       if (user?._id && !user.isGuest) {
@@ -63,7 +64,9 @@ export default function App() {
     if (!user.isGuest && user._id) {
       axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
       heartbeatInterval = setInterval(() => {
-        axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+        if (sessionActiveRef.current) {
+          axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+        }
       }, 10000);
       window.addEventListener('beforeunload', markOffline);
     }
@@ -75,10 +78,10 @@ export default function App() {
     };
   }, [user?.role, user?._id, user?.isGuest]);
   const refreshUserWallet = async () => {
-    if (!user?._id || user.isGuest) return;
+    if (!user?._id || user.isGuest || !sessionActiveRef.current) return;
     try {
       const res = await axios.get(`${API_URL}/users/${user._id}`);
-      if (res.data) {
+      if (res.data && sessionActiveRef.current && localStorage.getItem('user')) {
         const updatedUser = { ...res.data, role: user.role };
         setUser(updatedUser);
         localStorage.setItem('user', JSON.stringify(updatedUser));
@@ -87,8 +90,10 @@ export default function App() {
   };
 
   const fetchJobs = async () => {
+    if (!sessionActiveRef.current) return;
     try {
       const res = await axios.get(`${API_URL}/jobs`);
+      if (!sessionActiveRef.current) return;
       setJobs(res.data);
       setActiveOrderJob(prev => {
         if (!prev) return null;
@@ -98,11 +103,13 @@ export default function App() {
   };
 
   const fetchTalent = async () => {
-    try { const res = await axios.get(`${API_URL}/talent`); setTalentList(res.data); } catch (e) {}
+    if (!sessionActiveRef.current) return;
+    try { const res = await axios.get(`${API_URL}/talent`); if (sessionActiveRef.current) setTalentList(res.data); } catch (e) {}
   };
 
   const fetchAdminData = async () => {
-    try { const res = await axios.get(`${API_URL}/admin/dashboard`); setAdminData(res.data); } catch (e) {}
+    if (!sessionActiveRef.current) return;
+    try { const res = await axios.get(`${API_URL}/admin/dashboard`); if (sessionActiveRef.current) setAdminData(res.data); } catch (e) {}
   };
 
   const handleAuth = async (e) => {
@@ -110,19 +117,36 @@ export default function App() {
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email, password: formData.password, selectedRole: formData.role
+          email: formData.email.trim(),
+          password: formData.password,
+          selectedRole: formData.role
         });
+        sessionActiveRef.current = true;
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        await axios.post(`${API_URL}/register`, formData);
-        alert('Account created! Please Sign In now.');
-        setIsLogin(true);
+        await axios.post(`${API_URL}/register`, {
+          name: formData.name,
+          email: formData.email.trim(),
+          password: formData.password,
+          role: formData.role
+        });
+        const loginRes = await axios.post(`${API_URL}/login`, {
+          email: formData.email.trim(),
+          password: formData.password,
+          selectedRole: formData.role
+        });
+        sessionActiveRef.current = true;
+        localStorage.setItem('user', JSON.stringify(loginRes.data.user));
+        setUser(loginRes.data.user);
       }
-    } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Authentication failed');
+    }
   };
 
   const enterGuestMode = () => {
+    sessionActiveRef.current = true;
     setUser({ _id: 'guest', name: 'Guest Visitor', email: 'guest@rozgarmarkaz.com', role: 'freelancer', isGuest: true, walletBalance: 0 });
   };
 
@@ -149,12 +173,16 @@ export default function App() {
     setActiveTab('marketplace');
   };
 
-  const logout = async () => {
-    if (user?._id && !user.isGuest) {
-      await axios.post(`${API_URL}/users/${user._id}/offline`).catch(() => {});
-    }
+  const logout = () => {
+    sessionActiveRef.current = false;
+    const uid = user?._id;
+    const wasGuest = user?.isGuest;
     localStorage.removeItem('user');
+    setIsLogin(true);
     setUser(null);
+    if (uid && !wasGuest) {
+      axios.post(`${API_URL}/users/${uid}/offline`).catch(() => {});
+    }
   };
 
   const handleAIHelper = async (type) => {
@@ -322,5 +350,3 @@ export default function App() {
     </div>
   );
 }
-
-
