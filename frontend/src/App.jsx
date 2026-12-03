@@ -33,22 +33,49 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
+  // REAL-TIME AUTO-SYNC (Bina page reload kiye har 4 seconds baad messages, jobs aur files update honge)
   useEffect(() => {
     if (!user) return;
     fetchJobs();
     fetchTalent();
-    refreshUserWallet();
-    if (user.role === 'admin') fetchAdminData();
-
-    const timer = setInterval(() => {
-      axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+    if (!user.isGuest) {
+      refreshUserWallet();
       if (user.role === 'admin') fetchAdminData();
-    }, 60000);
-    return () => clearInterval(timer);
-  }, [user?.role, user?._id]);
+    }
 
+    const liveSyncInterval = setInterval(() => {
+      fetchJobs();
+      fetchTalent();
+      if (!user.isGuest) {
+        refreshUserWallet();
+        if (user.role === 'admin') fetchAdminData();
+      }
+    }, 4000);
+
+    // Har 10 second baad Heartbeat + Tab band hone par foran Offline signal
+    let heartbeatInterval;
+    const markOffline = () => {
+      if (user?._id && !user.isGuest) {
+        navigator.sendBeacon(`${API_URL}/users/${user._id}/offline`);
+      }
+    };
+
+    if (!user.isGuest && user._id) {
+      axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+      heartbeatInterval = setInterval(() => {
+        axios.post(`${API_URL}/users/${user._id}/heartbeat`).catch(() => {});
+      }, 10000);
+      window.addEventListener('beforeunload', markOffline);
+    }
+
+    return () => {
+      clearInterval(liveSyncInterval);
+      if (heartbeatInterval) clearInterval(heartbeatInterval);
+      window.removeEventListener('beforeunload', markOffline);
+    };
+  }, [user?.role, user?._id, user?.isGuest]);
   const refreshUserWallet = async () => {
-    if (!user?._id) return;
+    if (!user?._id || user.isGuest) return;
     try {
       const res = await axios.get(`${API_URL}/users/${user._id}`);
       if (res.data) {
@@ -58,14 +85,15 @@ export default function App() {
       }
     } catch (e) {}
   };
+
   const fetchJobs = async () => {
     try {
       const res = await axios.get(`${API_URL}/jobs`);
       setJobs(res.data);
-      if (activeOrderJob) {
-        const updated = res.data.find(j => j._id === activeOrderJob._id);
-        if (updated) setActiveOrderJob(updated);
-      }
+      setActiveOrderJob(prev => {
+        if (!prev) return null;
+        return res.data.find(j => j._id === prev._id) || prev;
+      });
     } catch (e) {}
   };
 
@@ -88,13 +116,32 @@ export default function App() {
         setUser(res.data.user);
       } else {
         await axios.post(`${API_URL}/register`, formData);
-        alert('Account created! Please login now.');
+        alert('Account created! Please Sign In now.');
         setIsLogin(true);
       }
     } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
   };
 
+  const enterGuestMode = () => {
+    setUser({ _id: 'guest', name: 'Guest Visitor', email: 'guest@rozgarmarkaz.com', role: 'freelancer', isGuest: true, walletBalance: 0 });
+  };
+
+  const handleForgotPassword = async (email, newPassword) => {
+    try {
+      const res = await axios.post(`${API_URL}/forgot-password`, { email, newPassword });
+      alert(res.data.message);
+    } catch (err) { alert(err.response?.data?.message || 'Failed to reset password'); }
+  };
+
+  const changeAdminPassword = async (oldPassword, newPassword) => {
+    try {
+      const res = await axios.post(`${API_URL}/admin/change-password`, { adminId: user._id, oldPassword, newPassword });
+      alert(res.data.message);
+    } catch (err) { alert(err.response?.data?.message || 'Password update failed'); }
+  };
+
   const switchRoleInstantly = () => {
+    if (user.isGuest) { alert('Please Sign In first to switch roles!'); logout(); return; }
     const nextRole = user.role === 'client' ? 'freelancer' : 'client';
     const updated = { ...user, role: nextRole };
     setUser(updated);
@@ -102,7 +149,13 @@ export default function App() {
     setActiveTab('marketplace');
   };
 
-  const logout = () => { localStorage.removeItem('user'); setUser(null); };
+  const logout = async () => {
+    if (user?._id && !user.isGuest) {
+      await axios.post(`${API_URL}/users/${user._id}/offline`).catch(() => {});
+    }
+    localStorage.removeItem('user');
+    setUser(null);
+  };
 
   const handleAIHelper = async (type) => {
     const title = type === 'job' ? newJob.title : selectedJob?.title;
@@ -124,9 +177,9 @@ export default function App() {
       else setProposalText(fallbackText);
     } finally { setAiLoading(false); }
   };
-
   const createJob = async (e) => {
     e.preventDefault();
+    if (user.isGuest) { alert('Please Sign In to post a job!'); logout(); return; }
     await axios.post(`${API_URL}/jobs`, { ...newJob, clientId: user._id });
     setNewJob({ title: '', description: '', budget: '', category: 'Dev & IT', subCategory: 'Full Stack Developers', deliveryDays: 3 });
     fetchJobs(); alert('Project Published!');
@@ -146,15 +199,17 @@ export default function App() {
   };
 
   const updateProfile = async (profileData) => {
+    if (user.isGuest) { alert('Please Sign In first!'); logout(); return; }
     const res = await axios.put(`${API_URL}/users/${user._id}/profile`, profileData);
     const updatedUser = { ...res.data, role: user.role };
     setUser(updatedUser);
     localStorage.setItem('user', JSON.stringify(updatedUser));
-    fetchTalent();
-    alert('Profile & Skills Updated Successfully!');
+    fetchTalent(); alert('Profile & Skills Updated!');
   };
+
   const submitProposal = async (e) => {
     e.preventDefault();
+    if (user.isGuest) { alert('Please Sign In to submit a proposal!'); logout(); return; }
     await axios.post(`${API_URL}/jobs/${selectedJob._id}/apply`, {
       freelancerId: user._id, freelancerName: user.name, coverLetter: proposalText, bidAmount
     });
@@ -185,7 +240,7 @@ export default function App() {
   };
 
   const sendSupportMessage = async (text) => {
-    if (!text.trim()) return;
+    if (!text.trim() || user.isGuest) return;
     await axios.post(`${API_URL}/users/${user._id}/support`, { sender: user.name, text });
     refreshUserWallet();
   };
@@ -208,7 +263,10 @@ export default function App() {
   const toggleBanUser = async (id) => { await axios.put(`${API_URL}/admin/users/${id}/toggle-ban`); fetchAdminData(); };
   const deleteUserAdmin = async (id) => { await axios.delete(`${API_URL}/admin/users/${id}`); fetchAdminData(); };
 
-  if (!user) return <AuthScreen isLogin={isLogin} setIsLogin={setIsLogin} formData={formData} setFormData={setFormData} handleAuth={handleAuth} />;
+  if (!user) return (
+    <AuthScreen isLogin={isLogin} setIsLogin={setIsLogin} formData={formData} setFormData={setFormData}
+      handleAuth={handleAuth} enterGuestMode={enterGuestMode} handleForgotPassword={handleForgotPassword} />
+  );
 
   const navItems = user.role === 'admin'
     ? [{ id: 'marketplace', label: 'Admin Dashboard' }]
@@ -226,7 +284,8 @@ export default function App() {
 
         <main className="max-w-7xl mx-auto p-4 sm:p-6">
           {user.role === 'admin' && (
-            <AdminDashboard adminData={adminData} deleteJobAdmin={deleteJobAdmin} toggleBanUser={toggleBanUser} deleteUserAdmin={deleteUserAdmin} />
+            <AdminDashboard adminData={adminData} deleteJobAdmin={deleteJobAdmin} toggleBanUser={toggleBanUser}
+              deleteUserAdmin={deleteUserAdmin} changeAdminPassword={changeAdminPassword} />
           )}
 
           {user.role !== 'admin' && activeTab === 'orders' && (

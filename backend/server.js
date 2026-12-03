@@ -14,7 +14,6 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 
-// Serverless MongoDB Connection (Vercel ke liye zaroori)
 let isConnected = false;
 const connectDB = async () => {
   if (isConnected) return;
@@ -25,33 +24,21 @@ const connectDB = async () => {
   if (!adminExists) {
     const hashedPassword = await bcrypt.hash('admin123', 10);
     await User.create({
-      name: 'Super Admin',
-      email: 'admin@rozgarmarkaz.com',
-      password: hashedPassword,
-      role: 'admin',
-      walletBalance: 0
+      name: 'Super Admin', email: 'admin@rozgarmarkaz.com', password: hashedPassword, role: 'admin', walletBalance: 0
     });
   }
 };
 
-// Har API call se pehle DB connect karein
 app.use(async (req, res, next) => {
-  try {
-    await connectDB();
-    next();
-  } catch (err) {
-    res.status(500).json({ error: 'Database connection failed', details: err.message });
-  }
+  try { await connectDB(); next(); }
+  catch (err) { res.status(500).json({ error: 'Database connection failed' }); }
 });
 
-// Health Check Route
-app.get('/', (req, res) => {
-  res.json({ status: 'Rozgar Markaz API is Live & Connected!' });
-});
+app.get('/', (req, res) => res.json({ status: 'Rozgar Markaz API is Live!' }));
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-// Auth APIs
+// Signup API
 app.post('/api/register', async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
@@ -62,11 +49,12 @@ app.post('/api/register', async (req, res) => {
   } catch (err) { res.status(400).json({ message: 'Email already exists' }); }
 });
 
+// Login API
 app.post('/api/login', async (req, res) => {
   try {
     const { email, password, selectedRole } = req.body;
     const user = await User.findOne({ email });
-    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: 'Invalid credentials' });
+    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: 'Invalid email or password' });
     if (user.isBanned) return res.status(403).json({ message: 'Account suspended by Admin.' });
     if (selectedRole === 'admin' && user.role !== 'admin') return res.status(403).json({ message: 'Admin access denied.' });
     user.lastActive = new Date();
@@ -79,20 +67,57 @@ app.post('/api/login', async (req, res) => {
   } catch (err) { res.status(500).json({ message: 'Server error' }); }
 });
 
-// Update Freelancer Profile & Skills
+// Forgot Password Reset API
+app.post('/api/forgot-password', async (req, res) => {
+  try {
+    const { email, newPassword } = req.body;
+    const user = await User.findOne({ email });
+    if (!user) return res.status(404).json({ message: 'No account found with this email.' });
+    if (user.role === 'admin') return res.status(403).json({ message: 'Admin password can only be changed from Admin Panel.' });
+    user.password = await bcrypt.hash(newPassword, 10);
+    await user.save();
+    res.json({ message: 'Password reset successful! You can now Sign In.' });
+  } catch (err) { res.status(500).json({ message: 'Reset failed' }); }
+});
+
+// Admin Change Password API (Purana Password Verify Kar Ke)
+app.post('/api/admin/change-password', async (req, res) => {
+  try {
+    const { adminId, oldPassword, newPassword } = req.body;
+    const admin = await User.findById(adminId);
+    if (!admin || admin.role !== 'admin') return res.status(403).json({ message: 'Unauthorized' });
+    const isMatch = await bcrypt.compare(oldPassword, admin.password);
+    if (!isMatch) return res.status(400).json({ message: 'Purana password ghalat hai!' });
+    admin.password = await bcrypt.hash(newPassword, 10);
+    await admin.save();
+    res.json({ message: 'Admin password kamyabi se tabdeel ho gaya hai!' });
+  } catch (err) { res.status(500).json({ message: 'Error changing password' }); }
+});
+
+// Fast Heartbeat & Instant Offline APIs
+app.post('/api/users/:id/heartbeat', async (req, res) => {
+  try {
+    await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(), $inc: { totalMinutesSpent: 0.25 } });
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false }); }
+});
+
+app.post('/api/users/:id/offline', async (req, res) => {
+  try {
+    await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(Date.now() - 60000) });
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false }); }
+});
 app.put('/api/users/:id/profile', async (req, res) => {
   try {
     const { tagline, bio, hourlyRate, category, skills } = req.body;
     const updated = await User.findByIdAndUpdate(
-      req.params.id,
-      { tagline, bio, hourlyRate: Number(hourlyRate), category, skills },
-      { new: true }
+      req.params.id, { tagline, bio, hourlyRate: Number(hourlyRate), category, skills }, { new: true }
     ).select('-password');
     res.json(updated);
   } catch (err) { res.status(400).json({ message: 'Profile update failed' }); }
 });
 
-// Client Invites a Freelancer to a Job
 app.post('/api/users/:id/invite', async (req, res) => {
   try {
     const { jobId, jobTitle, clientName, budget } = req.body;
@@ -102,13 +127,6 @@ app.post('/api/users/:id/invite', async (req, res) => {
     await freelancer.save();
     res.json({ message: `Invitation sent to ${freelancer.name}!` });
   } catch (err) { res.status(400).json({ message: 'Failed to send invite' }); }
-});
-
-app.post('/api/users/:id/heartbeat', async (req, res) => {
-  try {
-    await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(), $inc: { totalMinutesSpent: 1 } });
-    res.json({ ok: true });
-  } catch (e) { res.json({ ok: false }); }
 });
 
 app.get('/api/users/:id', async (req, res) => {
@@ -127,6 +145,7 @@ app.get('/api/talent', async (req, res) => {
   const freelancers = await User.find({ role: { $ne: 'admin' }, isBanned: false }).select('-password');
   res.json(freelancers);
 });
+
 app.post('/api/users/:id/withdraw', async (req, res) => {
   const { amount } = req.body;
   const user = await User.findById(req.params.id);
@@ -185,7 +204,6 @@ app.post('/api/jobs/:id/message', async (req, res) => {
   res.json(job);
 });
 
-// Work Delivery (Supports Both File Upload & URL Link)
 app.post('/api/jobs/:id/deliver', async (req, res) => {
   const { deliveryLink, fileName } = req.body;
   const label = fileName ? `${fileName}|||${deliveryLink}` : deliveryLink;
@@ -233,8 +251,8 @@ app.get('/api/admin/dashboard', async (req, res) => {
   const jobs = await Job.find().populate('clientId', 'name');
   const transactions = await Transaction.find().populate('jobId', 'title');
   const admin = await User.findOne({ role: 'admin' });
-  const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
-  const onlineUsersCount = users.filter(u => u.lastActive && new Date(u.lastActive) > twoMinutesAgo).length;
+  const twentyFiveSecsAgo = new Date(Date.now() - 25 * 1000);
+  const onlineUsersCount = users.filter(u => u.lastActive && new Date(u.lastActive) > twentyFiveSecsAgo).length;
 
   res.json({
     totalRevenue: admin ? admin.walletBalance : 0,
@@ -266,13 +284,8 @@ app.post('/api/ai/generate', async (req, res) => {
   }
 });
 
-// const PORT = process.env.PORT || 5000;
-// app.listen(PORT, () => console.log(`Rozgar Markaz Pro Server running on port ${PORT}`));
-
 const PORT = process.env.PORT || 5000;
 if (process.env.NODE_ENV !== 'production') {
   app.listen(PORT, () => console.log(`Rozgar Markaz Pro Server running on port ${PORT}`));
 }
-
 module.exports = app;
-
