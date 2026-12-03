@@ -105,24 +105,33 @@ export default function App() {
     try { const res = await axios.get(`${API_URL}/admin/dashboard`); setAdminData(res.data); } catch (e) {}
   };
 
-  // SIGNUP PAR DIRECT AUTO-LOGIN
+    // SIGNUP PAR DIRECT AUTO-LOGIN + CLEAR ERROR MESSAGE
   const handleAuth = async (e) => {
     e.preventDefault();
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email, password: formData.password, selectedRole: formData.role
+          email: formData.email.trim(),
+          password: formData.password,
+          selectedRole: formData.role
         });
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        const res = await axios.post(`${API_URL}/register`, formData);
+        const res = await axios.post(`${API_URL}/register`, {
+          ...formData,
+          email: formData.email.trim()
+        });
         const newUser = { ...res.data.user, role: formData.role };
         localStorage.setItem('user', JSON.stringify(newUser));
         setUser(newUser);
       }
-    } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'Authentication failed';
+      alert(msg);
+    }
   };
+
 
   const enterGuestMode = () => {
     setUser({ _id: 'guest', name: 'Guest Visitor', email: 'guest@rozgarmarkaz.com', role: 'freelancer', isGuest: true, walletBalance: 0 });
