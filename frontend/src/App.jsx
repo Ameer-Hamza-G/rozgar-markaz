@@ -105,37 +105,21 @@ export default function App() {
     try { const res = await axios.get(`${API_URL}/admin/dashboard`); setAdminData(res.data); } catch (e) {}
   };
 
-    const handleAuth = async (e) => {
+  const handleAuth = async (e) => {
     e.preventDefault();
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
-          password: formData.password,
-          selectedRole: formData.role
+          email: formData.email, password: formData.password, selectedRole: formData.role
         });
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setUser(res.data.user);
       } else {
-        // 1. Pehle account create karein
-        await axios.post(`${API_URL}/register`, {
-          name: formData.name,
-          email: formData.email.trim(),
-          password: formData.password,
-          role: formData.role
-        });
-        // 2. Foran usi email/password se automatic login kar dein (bina alert ke)
-        const loginRes = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
-          password: formData.password,
-          selectedRole: formData.role
-        });
-        localStorage.setItem('user', JSON.stringify(loginRes.data.user));
-        setUser(loginRes.data.user);
+        await axios.post(`${API_URL}/register`, formData);
+        alert('Account created! Please Sign In now.');
+        setIsLogin(true);
       }
-    } catch (err) {
-      alert(err.response?.data?.message || 'Authentication failed');
-    }
+    } catch (err) { alert(err.response?.data?.message || 'Authentication failed'); }
   };
 
   const enterGuestMode = () => {
@@ -338,4 +322,5 @@ export default function App() {
     </div>
   );
 }
+
 
