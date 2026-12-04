@@ -118,10 +118,13 @@ export default function App() {
 
   const handleAuth = async (e) => {
     e.preventDefault();
+    const cleanEmail = (formData.email || '').trim().toLowerCase();
+    const cleanName = (formData.name || '').trim() || cleanEmail.split('@')[0];
+
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
+          email: cleanEmail,
           password: formData.password,
           selectedRole: formData.role
         });
@@ -130,13 +133,13 @@ export default function App() {
         setUser(res.data.user);
       } else {
         await axios.post(`${API_URL}/register`, {
-          name: formData.name,
-          email: formData.email.trim(),
+          name: cleanName,
+          email: cleanEmail,
           password: formData.password,
           role: formData.role
         });
         const loginRes = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
+          email: cleanEmail,
           password: formData.password,
           selectedRole: formData.role
         });
@@ -145,7 +148,7 @@ export default function App() {
         setUser(loginRes.data.user);
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Authentication failed');
+      alert(err.response?.data?.message || err.message || 'Authentication failed');
     }
   };
 
@@ -184,6 +187,7 @@ export default function App() {
     const uid = user?._id;
     const wasGuest = user?.isGuest;
     localStorage.removeItem('user');
+    setFormData({ name: '', email: '', password: '', role: 'freelancer' });
     setIsLogin(true);
     setUser(null);
     if (uid && !wasGuest) {
