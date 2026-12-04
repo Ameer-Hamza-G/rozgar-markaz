@@ -24,6 +24,7 @@ export default function App() {
   const [talentList, setTalentList] = useState([]);
   const [adminData, setAdminData] = useState(null);
   const [activeTab, setActiveTab] = useState('marketplace');
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const [newJob, setNewJob] = useState({ title: '', description: '', budget: '', category: 'Dev & IT', subCategory: 'Full Stack Developers', deliveryDays: 3 });
   const [aiLoading, setAiLoading] = useState(false);
   const [selectedJob, setSelectedJob] = useState(null);
@@ -82,9 +83,12 @@ export default function App() {
     try {
       const res = await axios.get(`${API_URL}/users/${user._id}`);
       if (res.data && sessionActiveRef.current && localStorage.getItem('user')) {
-        const updatedUser = { ...res.data, role: user.role };
-        setUser(updatedUser);
-        localStorage.setItem('user', JSON.stringify(updatedUser));
+        setUser(prev => {
+          if (!prev) return null;
+          const updatedUser = { ...res.data, role: prev.role };
+          localStorage.setItem('user', JSON.stringify(updatedUser));
+          return updatedUser;
+        });
       }
     } catch (e) {}
   };
@@ -166,10 +170,12 @@ export default function App() {
 
   const switchRoleInstantly = () => {
     if (user.isGuest) { alert('Please Sign In first to switch roles!'); logout(); return; }
-    const nextRole = user.role === 'client' ? 'freelancer' : 'client';
-    const updated = { ...user, role: nextRole };
-    setUser(updated);
-    localStorage.setItem('user', JSON.stringify(updated));
+    setUser(prev => {
+      const nextRole = prev.role === 'client' ? 'freelancer' : 'client';
+      const updated = { ...prev, role: nextRole };
+      localStorage.setItem('user', JSON.stringify(updated));
+      return updated;
+    });
     setActiveTab('marketplace');
   };
 
@@ -229,9 +235,11 @@ export default function App() {
   const updateProfile = async (profileData) => {
     if (user.isGuest) { alert('Please Sign In first!'); logout(); return; }
     const res = await axios.put(`${API_URL}/users/${user._id}/profile`, profileData);
-    const updatedUser = { ...res.data, role: user.role };
-    setUser(updatedUser);
-    localStorage.setItem('user', JSON.stringify(updatedUser));
+    setUser(prev => {
+      const updatedUser = { ...res.data, role: prev.role };
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      return updatedUser;
+    });
     fetchTalent(); alert('Profile & Skills Updated!');
   };
 
@@ -308,7 +316,8 @@ export default function App() {
     <div className="min-h-screen bg-slate-100 flex flex-col justify-between">
       <div>
         <Navbar user={user} activeTab={activeTab} setActiveTab={setActiveTab}
-          switchRoleInstantly={switchRoleInstantly} logout={logout} navItems={navItems} />
+          switchRoleInstantly={switchRoleInstantly} logout={logout} navItems={navItems}
+          onOpenProfile={() => setShowProfileModal(true)} />
 
         <main className="max-w-7xl mx-auto p-4 sm:p-6">
           {user.role === 'admin' && (
@@ -342,6 +351,51 @@ export default function App() {
       </div>
 
       <Footer />
+
+      {showProfileModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full space-y-4 shadow-2xl">
+            <div className="flex items-center gap-3 border-b pb-4">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-black text-xl">
+                {user.name?.charAt(0).toUpperCase()}
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-slate-900">{user.name}</h3>
+                <p className="text-xs text-gray-500">{user.email}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="bg-slate-50 p-3 rounded-xl border">
+                <p className="text-gray-400">Active Mode</p>
+                <p className="font-black uppercase text-emerald-700 mt-0.5">{user.role}</p>
+              </div>
+              <div className="bg-slate-50 p-3 rounded-xl border">
+                <p className="text-gray-400">Wallet Balance</p>
+                <p className="font-black text-slate-900 mt-0.5">PKR {user.walletBalance?.toLocaleString() || 0}</p>
+              </div>
+            </div>
+            <div className="bg-slate-50 p-3 rounded-xl border text-xs space-y-1">
+              <p className="font-bold text-slate-800">{user.tagline || 'Verified Platform Member'}</p>
+              <p className="text-gray-500">{user.bio || 'No bio added yet.'}</p>
+              <div className="flex flex-wrap gap-1 pt-2">
+                {(user.skills || []).map((s, i) => (
+                  <span key={i} className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold text-[10px]">{s}</span>
+                ))}
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => { setShowProfileModal(false); setActiveTab('talent'); }}
+                className="flex-1 bg-emerald-600 text-white py-2.5 rounded-xl text-xs font-bold">
+                Edit Profile & Skills
+              </button>
+              <button onClick={() => setShowProfileModal(false)}
+                className="flex-1 bg-slate-900 text-white py-2.5 rounded-xl text-xs font-bold">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <Modals selectedJob={selectedJob} setSelectedJob={setSelectedJob} submitProposal={submitProposal}
         proposalText={proposalText} setProposalText={setProposalText} handleAIHelper={handleAIHelper}
