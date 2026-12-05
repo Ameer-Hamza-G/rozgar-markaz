@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
+const API_URL = 'https://vercel.app';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
@@ -51,7 +51,6 @@ export default function App() {
       if (user.role === 'admin') fetchAdminData();
     }
 
-    // Ultra-Fast 2.5s Sync + Delivered Receipt Trigger
     const liveSyncInterval = setInterval(() => {
       if (!sessionActiveRef.current) return;
       fetchJobs();
@@ -91,14 +90,17 @@ export default function App() {
     };
   }, [user?.role, user?._id, user?.isGuest]);
 
-  // Jab user chat khole to messages ko 'read' (Green Double Tick) mark karein
   useEffect(() => {
     if (activeTab === 'orders' && activeOrderJob?._id && user && !user.isGuest) {
-      const hasUnreadFromOther = (activeOrderJob.messages || []).some(
-        m => m.senderName !== user.name && m.status !== 'read'
-      );
+      const hasUnreadFromOther = (activeOrderJob.messages || []).some(m => {
+        const fromMe = m.senderId ? m.senderId === user._id : m.senderName === user.name;
+        return !fromMe && m.status !== 'read';
+      });
       if (hasUnreadFromOther) {
-        axios.put(`${API_URL}/jobs/${activeOrderJob._id}/messages/read`, { readerName: user.name }).catch(() => {});
+        axios.put(`${API_URL}/jobs/${activeOrderJob._id}/messages/read`, {
+          readerId: user._id,
+          readerName: user.name
+        }).catch(() => {});
       }
     }
   }, [activeTab, activeOrderJob?._id, activeOrderJob?.messages?.length]);
@@ -287,7 +289,6 @@ export default function App() {
     alert(`Freelancer Hired at PKR ${agreedBudget}!`);
   };
 
-  // 0.01s INSTANT OPTIMISTIC SEND + SINGLE TICK
   const sendMessage = async (e) => {
     e.preventDefault();
     if (!chatMessage.trim() || !activeOrderJob) return;
@@ -296,6 +297,7 @@ export default function App() {
 
     const now = new Date();
     const tempMsg = {
+      senderId: user._id,
       senderName: user.name,
       senderRole: user.role,
       text: textToSend,
@@ -308,7 +310,10 @@ export default function App() {
     setJobs(prev => prev.map(j => j._id === activeOrderJob._id ? { ...j, messages: [...(j.messages || []), tempMsg] } : j));
 
     await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/message`, {
-      senderName: user.name, senderRole: user.role, text: textToSend
+      senderId: user._id,
+      senderName: user.name,
+      senderRole: user.role,
+      text: textToSend
     });
     fetchJobs();
   };
@@ -352,7 +357,7 @@ export default function App() {
   const myContracts = jobs.filter(j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open');
   const threadsWithUnread = myContracts.filter(j => {
     if (activeTab === 'orders' && activeOrderJob?._id === j._id) return false;
-    const incoming = (j.messages || []).filter(m => m.senderName !== user.name).length;
+    const incoming = (j.messages || []).filter(m => (m.senderId ? m.senderId !== user._id : m.senderName !== user.name)).length;
     const seen = seenMsgsByJob[j._id] || 0;
     return incoming > seen;
   }).length;
@@ -370,7 +375,7 @@ export default function App() {
       localStorage.setItem('seenMsgsByJob', JSON.stringify(updated));
       return updated;
     });
-    axios.put(`${API_URL}/jobs/${jobId}/messages/read`, { readerName: user.name }).catch(() => {});
+    axios.put(`${API_URL}/jobs/${jobId}/messages/read`, { readerId: user._id, readerName: user.name }).catch(() => {});
   };
 
   const markProposalsSeen = () => {

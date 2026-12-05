@@ -210,6 +210,7 @@ app.post('/api/jobs/:id/message', async (req, res) => {
   const job = await Job.findById(req.params.id);
   const now = new Date();
   job.messages.push({
+    senderId: req.body.senderId,
     senderName: req.body.senderName,
     senderRole: req.body.senderRole,
     text: req.body.text,
@@ -231,7 +232,8 @@ app.put('/api/jobs/messages/delivered', async (req, res) => {
     for (const job of jobs) {
       let changed = false;
       job.messages.forEach(m => {
-        if (m.senderName !== userName && m.status === 'sent') {
+        const isFromOther = m.senderId ? m.senderId !== userId : m.senderName !== userName;
+        if (isFromOther && m.status === 'sent') {
           m.status = 'delivered';
           changed = true;
         }
@@ -244,12 +246,13 @@ app.put('/api/jobs/messages/delivered', async (req, res) => {
 
 app.put('/api/jobs/:id/messages/read', async (req, res) => {
   try {
-    const { readerName } = req.body;
+    const { readerId, readerName } = req.body;
     const job = await Job.findById(req.params.id);
     if (!job) return res.status(404).json({ ok: false });
     let changed = false;
     job.messages.forEach(m => {
-      if (m.senderName !== readerName && m.status !== 'read') {
+      const isFromOther = m.senderId ? m.senderId !== readerId : m.senderName !== readerName;
+      if (isFromOther && m.status !== 'read') {
         m.status = 'read';
         changed = true;
       }

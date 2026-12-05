@@ -19,9 +19,11 @@ const jobSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
   }],
   messages: [{
+    senderId: String,
     senderName: String,
     senderRole: String,
     text: String,
+    status: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
     time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
     createdAt: { type: Date, default: Date.now }
   }],

@@ -8,6 +8,8 @@ export default function OrderRoom({
   seenMsgsByJob = {}, onMarkJobMsgsSeen
 }) {
   const [selectedFile, setSelectedFile] = useState(null);
+  const [liveBannerVisible, setLiveBannerVisible] = useState(false);
+  const prevMsgCountRef = useRef(0);
   const chatContainerRef = useRef(null);
   const firstUnreadRef = useRef(null);
   const lastScrolledJobIdRef = useRef(null);
@@ -16,20 +18,43 @@ export default function OrderRoom({
     j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
   );
 
+  const isFromMe = (m) => (m.senderId ? m.senderId === user._id : m.senderName === user.name);
+
   const getUnreadCountForJob = (job) => {
-    const incoming = (job.messages || []).filter(m => m.senderName !== user.name);
+    const incoming = (job.messages || []).filter(m => !isFromMe(m));
     const seen = seenMsgsByJob[job._id] || 0;
     return Math.max(0, incoming.length - seen);
   };
 
   const handleSelectOrder = (job) => {
     lastScrolledJobIdRef.current = null;
+    setLiveBannerVisible(false);
     setActiveOrderJob(job);
+    prevMsgCountRef.current = (job.messages || []).length;
     if (onMarkJobMsgsSeen) {
-      const incomingCount = (job.messages || []).filter(m => m.senderName !== user.name).length;
+      const incomingCount = (job.messages || []).filter(m => !isFromMe(m)).length;
       onMarkJobMsgsSeen(job._id, incomingCount);
     }
   };
+
+  useEffect(() => {
+    if (!activeOrderJob) return;
+    const msgs = activeOrderJob.messages || [];
+    if (msgs.length > prevMsgCountRef.current) {
+      const latestMsg = msgs[msgs.length - 1];
+      if (latestMsg && !isFromMe(latestMsg)) {
+        setLiveBannerVisible(true);
+        if (onMarkJobMsgsSeen) {
+          const incomingCount = msgs.filter(m => !isFromMe(m)).length;
+          onMarkJobMsgsSeen(activeOrderJob._id, incomingCount);
+        }
+        const timer = setTimeout(() => setLiveBannerVisible(false), 2000);
+        prevMsgCountRef.current = msgs.length;
+        return () => clearTimeout(timer);
+      }
+    }
+    prevMsgCountRef.current = msgs.length;
+  }, [activeOrderJob?.messages?.length, activeOrderJob?._id]);
 
   useEffect(() => {
     const container = chatContainerRef.current;
@@ -40,7 +65,7 @@ export default function OrderRoom({
       const halfHeight = container.clientHeight / 2;
       container.scrollTop = Math.max(0, offsetTop - halfHeight);
       lastScrolledJobIdRef.current = activeOrderJob._id;
-    } else if (!firstUnreadRef.current) {
+    } else {
       container.scrollTop = container.scrollHeight;
     }
   }, [activeOrderJob?._id, activeOrderJob?.messages?.length]);
@@ -55,13 +80,12 @@ export default function OrderRoom({
     return msg.time || '';
   };
 
-  // WhatsApp Style Single, Double Grey, aur Double Bright Green/Cyan Ticks
   const renderTicks = (status) => {
     if (status === 'read') {
-      return <CheckCheck className="w-3.5 h-3.5 text-lime-300 inline ml-1" title="Seen by receiver" />;
+      return <CheckCheck className="w-4 h-4 text-cyan-300 inline ml-1 font-bold" title="Seen by receiver" />;
     }
     if (status === 'delivered') {
-      return <CheckCheck className="w-3.5 h-3.5 text-emerald-200/80 inline ml-1" title="Delivered" />;
+      return <CheckCheck className="w-4 h-4 text-emerald-200/80 inline ml-1" title="Delivered to receiver" />;
     }
     return <Check className="w-3.5 h-3.5 text-emerald-200/70 inline ml-1" title="Sent" />;
   };
@@ -92,7 +116,7 @@ export default function OrderRoom({
   const seenInActive = activeOrderJob ? (seenMsgsByJob[activeOrderJob._id] || 0) : 0;
   let incomingCounter = 0;
   const firstUnreadMsgIndex = activeMsgs.findIndex(m => {
-    if (m.senderName !== user.name) {
+    if (!isFromMe(m)) {
       incomingCounter += 1;
       return incomingCounter > seenInActive;
     }
@@ -141,14 +165,20 @@ export default function OrderRoom({
               </span>
             </div>
 
+            {liveBannerVisible && (
+              <div className="bg-emerald-600 text-white text-center py-1.5 rounded-xl text-xs font-bold animate-pulse">
+                ↓ New Message Received ↓
+              </div>
+            )}
+
             <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-72 overflow-y-auto space-y-3 border scroll-smooth">
               {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-28">Start chatting with your partner...</p>}
               {activeMsgs.map((m, i) => {
                 const isFirstUnread = i === firstUnreadMsgIndex;
-                const isMe = m.senderName === user.name;
+                const mine = isFromMe(m);
                 return (
                   <div key={i} ref={isFirstUnread ? firstUnreadRef : null}
-                    className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
+                    className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     {isFirstUnread && (
                       <div className="w-full text-center my-2">
                         <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">
@@ -157,11 +187,11 @@ export default function OrderRoom({
                       </div>
                     )}
                     <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
-                    <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${isMe ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
+                    <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
                       <span>{m.text}</span>
-                      <span className={`block text-[9px] text-right mt-1 ${isMe ? 'text-emerald-100' : 'text-gray-400'}`}>
+                      <span className={`block text-[9px] text-right mt-1 ${mine ? 'text-emerald-100' : 'text-gray-400'}`}>
                         {formatMessageTime(m)}
-                        {isMe && renderTicks(m.status)}
+                        {mine && renderTicks(m.status)}
                       </span>
                     </div>
                   </div>
@@ -173,7 +203,7 @@ export default function OrderRoom({
               firstUnreadRef.current = null;
               sendMessage(e);
               if (onMarkJobMsgsSeen) {
-                const incomingCount = (activeOrderJob.messages || []).filter(m => m.senderName !== user.name).length;
+                const incomingCount = (activeOrderJob.messages || []).filter(m => !isFromMe(m)).length;
                 onMarkJobMsgsSeen(activeOrderJob._id, incomingCount);
               }
             }} className="flex gap-2">
