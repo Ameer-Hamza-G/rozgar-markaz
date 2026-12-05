@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Send, ExternalLink, Upload, Download, FileText } from 'lucide-react';
 
 export default function OrderRoom({ 
@@ -7,18 +7,31 @@ export default function OrderRoom({
   deliveryUrl, setDeliveryUrl, deliverWork, setPaymentModalJob 
 }) {
   const [selectedFile, setSelectedFile] = useState(null);
+  const chatContainerRef = useRef(null);
 
   const myContracts = jobs.filter(
     j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
   );
 
+  // WhatsApp-style Auto-Scroll jab bhi naya message send ya receive ho
+  useEffect(() => {
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  }, [activeOrderJob?.messages?.length, activeOrderJob?._id]);
+
+  // User ki apni device ke timezone ke mutabiq exact time format karein
+  const formatLocalTime = (msg) => {
+    if (msg.createdAt) {
+      return new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    return msg.time || '';
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      alert('File size 10MB se kam rakhein!');
-      return;
-    }
+    if (file.size > 10 * 1024 * 1024) { alert('File size 10MB se kam rakhein!'); return; }
     const reader = new FileReader();
     reader.onload = () => {
       setSelectedFile({ name: file.name, dataUrl: reader.result });
@@ -33,7 +46,6 @@ export default function OrderRoom({
     setSelectedFile(null);
   };
 
-  // Check if deliveryLink contains a file ("fileName|||dataUrl")
   const hasUploadedFile = activeOrderJob?.deliveryLink?.includes('|||');
   const [uploadedFileName, uploadedFileData] = hasUploadedFile
     ? activeOrderJob.deliveryLink.split('|||')
@@ -42,8 +54,8 @@ export default function OrderRoom({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div className="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
-        <h2 className="font-black text-lg">Your Active Contracts</h2>
-        {myContracts.length === 0 && <p className="text-xs text-gray-400">No active contracts yet.</p>}
+        <h2 className="font-black text-lg">Messages & Orders</h2>
+        {myContracts.length === 0 && <p className="text-xs text-gray-400">No active orders yet.</p>}
         {myContracts.map(job => (
           <div key={job._id} onClick={() => setActiveOrderJob(job)}
             className={`p-4 rounded-xl border cursor-pointer transition ${activeOrderJob?._id === job._id ? 'border-emerald-600 bg-emerald-50/50' : 'hover:bg-slate-50'}`}>
@@ -58,7 +70,7 @@ export default function OrderRoom({
 
       <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
         {!activeOrderJob ? (
-          <div className="text-center py-20 text-gray-400 text-sm">Select an active contract from the left to open the Order Room & File Delivery.</div>
+          <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat & File Delivery.</div>
         ) : (
           <div className="space-y-6">
             <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-2">
@@ -71,11 +83,11 @@ export default function OrderRoom({
               </span>
             </div>
 
-            <div className="bg-slate-50 rounded-xl p-4 h-60 overflow-y-auto space-y-3 border">
-              {activeOrderJob.messages?.length === 0 && <p className="text-xs text-center text-gray-400 mt-20">Discuss project details here...</p>}
+            <div ref={chatContainerRef} className="bg-slate-50 rounded-xl p-4 h-64 overflow-y-auto space-y-3 border scroll-smooth">
+              {activeOrderJob.messages?.length === 0 && <p className="text-xs text-center text-gray-400 mt-24">Start chatting with your partner...</p>}
               {activeOrderJob.messages?.map((m, i) => (
                 <div key={i} className={`flex flex-col ${m.senderName === user.name ? 'items-end' : 'items-start'}`}>
-                  <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole}) • {m.time}</span>
+                  <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole}) • {formatLocalTime(m)}</span>
                   <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${m.senderName === user.name ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
                     {m.text}
                   </div>
@@ -91,7 +103,6 @@ export default function OrderRoom({
               </button>
             </form>
 
-            {/* WORK DELIVERY (FILE UPLOAD + LINK) */}
             <div className="border-t pt-4 space-y-3">
               {user.role === 'freelancer' && activeOrderJob.status === 'in-progress' && (
                 <form onSubmit={onDeliverSubmit} className="bg-slate-50 p-4 rounded-2xl border space-y-3">

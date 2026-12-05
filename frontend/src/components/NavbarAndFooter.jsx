@@ -13,11 +13,16 @@ export function Navbar({ user, activeTab, setActiveTab, switchRoleInstantly, log
             <span className="text-xl font-black text-slate-900">Rozgar<span className="text-emerald-600">Markaz</span></span>
           </div>
 
-          <div className="hidden lg:flex items-center gap-1">
+          <div className="hidden lg:flex items-center gap-1.5">
             {navItems.map(item => (
               <button key={item.id} onClick={() => setActiveTab(item.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${activeTab === item.id ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                className={`relative px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${activeTab === item.id ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'}`}>
                 {item.label}
+                {item.badge > 0 && (
+                  <span className="bg-red-600 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center animate-bounce">
+                    {item.badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -54,8 +59,13 @@ export function Navbar({ user, activeTab, setActiveTab, switchRoleInstantly, log
           )}
         </div>
 
-        <button onClick={() => setMobileOpen(!mobileOpen)} className="lg:hidden p-2 rounded-xl bg-slate-100 text-slate-800">
+        <button onClick={() => setMobileOpen(!mobileOpen)} className="lg:hidden relative p-2 rounded-xl bg-slate-100 text-slate-800">
           {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          {navItems.reduce((sum, n) => sum + (n.badge || 0), 0) > 0 && (
+            <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center">
+              {navItems.reduce((sum, n) => sum + (n.badge || 0), 0)}
+            </span>
+          )}
         </button>
       </div>
 
@@ -83,8 +93,13 @@ export function Navbar({ user, activeTab, setActiveTab, switchRoleInstantly, log
           </div>
           {navItems.map(item => (
             <button key={item.id} onClick={() => { setActiveTab(item.id); setMobileOpen(false); }}
-              className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-bold ${activeTab === item.id ? 'bg-emerald-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
-              {item.label}
+              className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-bold flex justify-between items-center ${activeTab === item.id ? 'bg-emerald-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+              <span>{item.label}</span>
+              {item.badge > 0 && (
+                <span className="bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                  {item.badge}
+                </span>
+              )}
             </button>
           ))}
           {user.isGuest ? (
@@ -101,6 +116,7 @@ export function Navbar({ user, activeTab, setActiveTab, switchRoleInstantly, log
     </nav>
   );
 }
+
 export function Footer() {
   return (
     <footer className="bg-slate-950 text-slate-400 mt-16 border-t border-slate-800">

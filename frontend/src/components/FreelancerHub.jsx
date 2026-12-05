@@ -32,7 +32,8 @@ const UPWORK_CATEGORIES = [
 ];
 
 export default function FreelancerHub({
-  user, jobs, setSelectedJob, setActiveOrderJob, setActiveTab, deliverWork, deliveryUrl, setDeliveryUrl, sendSupportMessage
+  user, jobs, setSelectedJob, setActiveOrderJob, setActiveTab, deliverWork, deliveryUrl, setDeliveryUrl,
+  sendSupportMessage, unreadInvitesCount = 0, onMarkInvitesSeen
 }) {
   const [view, setView] = useState('explore');
   const [activeCat, setActiveCat] = useState('Dev & IT');
@@ -91,9 +92,14 @@ export default function FreelancerHub({
             className={`px-4 py-2 rounded-xl text-xs font-bold transition ${view === 'browse' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'}`}>
             All Open Jobs ({openJobs.length})
           </button>
-          <button onClick={() => setView('mywork')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'mywork' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700'}`}>
+          <button onClick={() => { setView('mywork'); if (onMarkInvitesSeen) onMarkInvitesSeen(); }}
+            className={`relative px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'mywork' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700'}`}>
             My Projects & Invites ({myActiveJobs.length + myInvites.length})
+            {unreadInvitesCount > 0 && (
+              <span className="bg-red-600 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
+                {unreadInvitesCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -106,7 +112,7 @@ export default function FreelancerHub({
       </div>
 
       {view === 'explore' && (
-        <div className="bg-white rounded-3xl border shadow-sm p-6 sm:p-10 space-y-8">
+        <div className="bg-white rounded-3xl border shadow-sm p-5 sm:p-10 space-y-8">
           <div className="bg-slate-950 text-white rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
@@ -127,14 +133,14 @@ export default function FreelancerHub({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-3 sm:gap-6 border-b pb-5 pt-2 justify-center">
+          <div className="flex flex-nowrap overflow-x-auto gap-3 sm:gap-5 border-b pb-5 pt-2 justify-start lg:justify-center">
             {UPWORK_CATEGORIES.map(cat => {
               const Icon = cat.icon;
               const isSelected = activeCat === cat.id;
               const catCount = openJobs.filter(j => j.category === cat.id).length;
               return (
                 <button key={cat.id} onClick={() => setActiveCat(cat.id)}
-                  className={`flex flex-col items-center gap-2 px-4 py-3 rounded-2xl border transition ${isSelected ? 'border-emerald-600 bg-emerald-50/60 text-emerald-800 shadow-sm' : 'border-transparent text-gray-500 hover:bg-slate-50'}`}>
+                  className={`shrink-0 flex flex-col items-center gap-2 min-w-[110px] px-3.5 py-3 rounded-2xl border transition ${isSelected ? 'border-emerald-600 bg-emerald-50/70 text-emerald-800 shadow-sm' : 'border-slate-100 text-gray-500 hover:bg-slate-50'}`}>
                   <div className={`p-3 rounded-xl ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
                     <Icon className="w-5 h-5" />
                   </div>

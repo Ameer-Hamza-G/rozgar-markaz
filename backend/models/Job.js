@@ -15,13 +15,15 @@ const jobSchema = new mongoose.Schema({
     freelancerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     freelancerName: String,
     coverLetter: String,
-    bidAmount: Number
+    bidAmount: Number,
+    createdAt: { type: Date, default: Date.now }
   }],
   messages: [{
     senderName: String,
     senderRole: String,
     text: String,
-    time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+    time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
+    createdAt: { type: Date, default: Date.now }
   }],
   createdAt: { type: Date, default: Date.now }
 });

@@ -15,7 +15,8 @@ const SUB_PROGRAMS = {
 
 export default function Marketplace({
   user, categories, newJob, setNewJob, createJob, handleAIHelper, aiLoading,
-  jobs, talentList, inviteFreelancer, hireFreelancer, cancelJobClient, setActiveOrderJob, setActiveTab, setPaymentModalJob
+  jobs, talentList, inviteFreelancer, hireFreelancer, cancelJobClient, setActiveOrderJob, setActiveTab, setPaymentModalJob,
+  unreadProposalsCount = 0, onMarkProposalsSeen
 }) {
   const [clientView, setClientView] = useState('hub');
   const [jobFilter, setJobFilter] = useState('active');
@@ -55,10 +56,15 @@ export default function Marketplace({
           <div><p className="font-black text-sm">Create New Job</p><p className="text-[11px] opacity-80">Post with Gemini AI</p></div>
         </button>
 
-        <button onClick={() => setClientView('myjobs')}
-          className={`p-4 rounded-2xl border text-left transition flex items-center gap-3 ${clientView === 'myjobs' ? 'bg-blue-600 text-white border-blue-600' : 'bg-blue-50/70 hover:bg-blue-100 text-blue-950'}`}>
+        <button onClick={() => { setClientView('myjobs'); if (onMarkProposalsSeen) onMarkProposalsSeen(); }}
+          className={`relative p-4 rounded-2xl border text-left transition flex items-center gap-3 ${clientView === 'myjobs' ? 'bg-blue-600 text-white border-blue-600' : 'bg-blue-50/70 hover:bg-blue-100 text-blue-950'}`}>
           <CheckCircle className="w-6 h-6 text-blue-600 bg-white rounded-full p-0.5" />
           <div><p className="font-black text-sm">Your Jobs ({myJobs.length})</p><p className="text-[11px] opacity-80">Active & Completed</p></div>
+          {unreadProposalsCount > 0 && (
+            <span className="absolute top-2 right-2 bg-red-600 text-white text-[10px] font-black min-w-[20px] h-[20px] px-1.5 rounded-full flex items-center justify-center">
+              {unreadProposalsCount}
+            </span>
+          )}
         </button>
 
         <button onClick={() => setClientView('invite')}
@@ -87,7 +93,7 @@ export default function Marketplace({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-            <div onClick={() => { setJobFilter('active'); setClientView('myjobs'); }} className="cursor-pointer bg-slate-50 hover:border-blue-500 p-6 rounded-2xl border transition">
+            <div onClick={() => { setJobFilter('active'); setClientView('myjobs'); if (onMarkProposalsSeen) onMarkProposalsSeen(); }} className="cursor-pointer bg-slate-50 hover:border-blue-500 p-6 rounded-2xl border transition">
               <p className="text-xs font-bold text-gray-400 uppercase">Open & Active Jobs</p>
               <p className="text-3xl font-black text-blue-600 mt-1">{openAndActiveJobs.length}</p>
               <p className="text-xs text-blue-600 font-bold mt-2">Click to view active jobs →</p>
