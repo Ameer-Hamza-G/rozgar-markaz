@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://vercel.app';
+const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
