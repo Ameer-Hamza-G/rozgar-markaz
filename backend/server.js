@@ -134,7 +134,7 @@ app.post('/api/users/:id/invite', async (req, res) => {
 });
 
 app.get('/api/users/:id', async (req, res) => {
-  const user = await User.findById(req.params.id).select('-password');
+  const user = await User.findById(req.params.id).select('-password').lean();
   res.json(user);
 });
 
@@ -146,7 +146,7 @@ app.post('/api/users/:id/support', async (req, res) => {
 });
 
 app.get('/api/talent', async (req, res) => {
-  const freelancers = await User.find({ role: { $ne: 'admin' }, isBanned: false }).select('-password');
+  const freelancers = await User.find({ role: { $ne: 'admin' }, isBanned: false }).select('-password').lean();
   res.json(freelancers);
 });
 
@@ -165,7 +165,12 @@ app.post('/api/jobs', async (req, res) => {
 });
 
 app.get('/api/jobs', async (req, res) => {
-  const jobs = await Job.find().populate('clientId', 'name').populate('assignedFreelancer', 'name').sort({ createdAt: -1 });
+  const jobs = await Job.find()
+    .populate('clientId', 'name')
+    .populate('assignedFreelancer', 'name')
+    .sort({ createdAt: -1 })
+    .lean();
+
   const enrichedJobs = jobs.map(job => {
     const cId = job.clientId?._id?.toString();
     const clientJobs = jobs.filter(j => j.clientId?._id?.toString() === cId);
@@ -174,7 +179,7 @@ app.get('/api/jobs', async (req, res) => {
       open: clientJobs.filter(j => j.status === 'open').length,
       spent: clientJobs.filter(j => j.status === 'completed').reduce((s, j) => s + j.budget, 0)
     };
-    return { ...job.toObject(), clientStats };
+    return { ...job, clientStats };
   });
   res.json(enrichedJobs);
 });
@@ -208,11 +213,50 @@ app.post('/api/jobs/:id/message', async (req, res) => {
     senderName: req.body.senderName,
     senderRole: req.body.senderRole,
     text: req.body.text,
+    status: 'sent',
     time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     createdAt: now.toISOString()
   });
   await job.save();
   res.json(job);
+});
+
+app.put('/api/jobs/messages/delivered', async (req, res) => {
+  try {
+    const { userId, userName } = req.body;
+    const jobs = await Job.find({
+      $or: [{ clientId: userId }, { assignedFreelancer: userId }],
+      'messages.status': 'sent'
+    });
+    for (const job of jobs) {
+      let changed = false;
+      job.messages.forEach(m => {
+        if (m.senderName !== userName && m.status === 'sent') {
+          m.status = 'delivered';
+          changed = true;
+        }
+      });
+      if (changed) await job.save();
+    }
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false }); }
+});
+
+app.put('/api/jobs/:id/messages/read', async (req, res) => {
+  try {
+    const { readerName } = req.body;
+    const job = await Job.findById(req.params.id);
+    if (!job) return res.status(404).json({ ok: false });
+    let changed = false;
+    job.messages.forEach(m => {
+      if (m.senderName !== readerName && m.status !== 'read') {
+        m.status = 'read';
+        changed = true;
+      }
+    });
+    if (changed) await job.save();
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false }); }
 });
 
 app.post('/api/jobs/:id/deliver', async (req, res) => {
@@ -258,10 +302,10 @@ app.post('/api/jobs/:id/complete-and-pay', async (req, res) => {
 });
 
 app.get('/api/admin/dashboard', async (req, res) => {
-  const users = await User.find().select('-password');
-  const jobs = await Job.find().populate('clientId', 'name');
-  const transactions = await Transaction.find().populate('jobId', 'title');
-  const admin = await User.findOne({ role: 'admin' });
+  const users = await User.find().select('-password').lean();
+  const jobs = await Job.find().populate('clientId', 'name').lean();
+  const transactions = await Transaction.find().populate('jobId', 'title').lean();
+  const admin = await User.findOne({ role: 'admin' }).lean();
   const twentyFiveSecsAgo = new Date(Date.now() - 25 * 1000);
   const onlineUsersCount = users.filter(u => u.lastActive && new Date(u.lastActive) > twentyFiveSecsAgo).length;
 

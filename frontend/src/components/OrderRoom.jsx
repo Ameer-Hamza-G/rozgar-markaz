@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, ExternalLink, Upload, Download, FileText } from 'lucide-react';
+import { Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck } from 'lucide-react';
 
 export default function OrderRoom({ 
   user, jobs, activeOrderJob, setActiveOrderJob, 
@@ -16,14 +16,12 @@ export default function OrderRoom({
     j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
   );
 
-  // Har order ke incoming messages aur unread count nikalein
   const getUnreadCountForJob = (job) => {
     const incoming = (job.messages || []).filter(m => m.senderName !== user.name);
     const seen = seenMsgsByJob[job._id] || 0;
     return Math.max(0, incoming.length - seen);
   };
 
-  // Jab user kisi order par click kare to us ke messages ko "Seen" mark karein
   const handleSelectOrder = (job) => {
     lastScrolledJobIdRef.current = null;
     setActiveOrderJob(job);
@@ -33,7 +31,6 @@ export default function OrderRoom({
     }
   };
 
-  // Smart Scroll: Pehla unread message screen ke darmiyan (middle) mein layein
   useEffect(() => {
     const container = chatContainerRef.current;
     if (!container || !activeOrderJob) return;
@@ -58,6 +55,17 @@ export default function OrderRoom({
     return msg.time || '';
   };
 
+  // WhatsApp Style Single, Double Grey, aur Double Bright Green/Cyan Ticks
+  const renderTicks = (status) => {
+    if (status === 'read') {
+      return <CheckCheck className="w-3.5 h-3.5 text-lime-300 inline ml-1" title="Seen by receiver" />;
+    }
+    if (status === 'delivered') {
+      return <CheckCheck className="w-3.5 h-3.5 text-emerald-200/80 inline ml-1" title="Delivered" />;
+    }
+    return <Check className="w-3.5 h-3.5 text-emerald-200/70 inline ml-1" title="Sent" />;
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -80,7 +88,6 @@ export default function OrderRoom({
   const [uploadedFileName, uploadedFileData] = hasUploadedFile
     ? activeOrderJob.deliveryLink.split('|||')
     : [null, activeOrderJob?.deliveryLink];
-  // Active chat mein pehle unread message ka index dhoondein
   const activeMsgs = activeOrderJob?.messages || [];
   const seenInActive = activeOrderJob ? (seenMsgsByJob[activeOrderJob._id] || 0) : 0;
   let incomingCounter = 0;
@@ -138,9 +145,10 @@ export default function OrderRoom({
               {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-28">Start chatting with your partner...</p>}
               {activeMsgs.map((m, i) => {
                 const isFirstUnread = i === firstUnreadMsgIndex;
+                const isMe = m.senderName === user.name;
                 return (
                   <div key={i} ref={isFirstUnread ? firstUnreadRef : null}
-                    className={`flex flex-col ${m.senderName === user.name ? 'items-end' : 'items-start'}`}>
+                    className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                     {isFirstUnread && (
                       <div className="w-full text-center my-2">
                         <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">
@@ -148,9 +156,13 @@ export default function OrderRoom({
                         </span>
                       </div>
                     )}
-                    <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole}) • {formatMessageTime(m)}</span>
-                    <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${m.senderName === user.name ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
-                      {m.text}
+                    <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
+                    <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${isMe ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
+                      <span>{m.text}</span>
+                      <span className={`block text-[9px] text-right mt-1 ${isMe ? 'text-emerald-100' : 'text-gray-400'}`}>
+                        {formatMessageTime(m)}
+                        {isMe && renderTicks(m.status)}
+                      </span>
                     </div>
                   </div>
                 );

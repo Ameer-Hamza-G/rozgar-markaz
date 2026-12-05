@@ -35,7 +35,6 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
-  // Per-Order & Per-Job Seen Counters
   const [seenMsgsByJob, setSeenMsgsByJob] = useState(() => {
     try { return JSON.parse(localStorage.getItem('seenMsgsByJob') || '{}'); } catch { return {}; }
   });
@@ -52,15 +51,20 @@ export default function App() {
       if (user.role === 'admin') fetchAdminData();
     }
 
+    // Ultra-Fast 2.5s Sync + Delivered Receipt Trigger
     const liveSyncInterval = setInterval(() => {
       if (!sessionActiveRef.current) return;
       fetchJobs();
-      fetchTalent();
       if (!user.isGuest) {
+        axios.put(`${API_URL}/jobs/messages/delivered`, { userId: user._id, userName: user.name }).catch(() => {});
         refreshUserWallet();
         if (user.role === 'admin') fetchAdminData();
       }
-    }, 4000);
+    }, 2500);
+
+    const talentInterval = setInterval(() => {
+      if (sessionActiveRef.current) fetchTalent();
+    }, 8000);
 
     let heartbeatInterval;
     const markOffline = () => {
@@ -81,10 +85,23 @@ export default function App() {
 
     return () => {
       clearInterval(liveSyncInterval);
+      clearInterval(talentInterval);
       if (heartbeatInterval) clearInterval(heartbeatInterval);
       window.removeEventListener('beforeunload', markOffline);
     };
   }, [user?.role, user?._id, user?.isGuest]);
+
+  // Jab user chat khole to messages ko 'read' (Green Double Tick) mark karein
+  useEffect(() => {
+    if (activeTab === 'orders' && activeOrderJob?._id && user && !user.isGuest) {
+      const hasUnreadFromOther = (activeOrderJob.messages || []).some(
+        m => m.senderName !== user.name && m.status !== 'read'
+      );
+      if (hasUnreadFromOther) {
+        axios.put(`${API_URL}/jobs/${activeOrderJob._id}/messages/read`, { readerName: user.name }).catch(() => {});
+      }
+    }
+  }, [activeTab, activeOrderJob?._id, activeOrderJob?.messages?.length]);
   const refreshUserWallet = async () => {
     if (!user?._id || user.isGuest || !sessionActiveRef.current) return;
     try {
@@ -270,13 +287,30 @@ export default function App() {
     alert(`Freelancer Hired at PKR ${agreedBudget}!`);
   };
 
+  // 0.01s INSTANT OPTIMISTIC SEND + SINGLE TICK
   const sendMessage = async (e) => {
     e.preventDefault();
-    if (!chatMessage.trim()) return;
+    if (!chatMessage.trim() || !activeOrderJob) return;
+    const textToSend = chatMessage;
+    setChatMessage('');
+
+    const now = new Date();
+    const tempMsg = {
+      senderName: user.name,
+      senderRole: user.role,
+      text: textToSend,
+      status: 'sent',
+      time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt: now.toISOString()
+    };
+
+    setActiveOrderJob(prev => prev ? { ...prev, messages: [...(prev.messages || []), tempMsg] } : null);
+    setJobs(prev => prev.map(j => j._id === activeOrderJob._id ? { ...j, messages: [...(j.messages || []), tempMsg] } : j));
+
     await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/message`, {
-      senderName: user.name, senderRole: user.role, text: chatMessage
+      senderName: user.name, senderRole: user.role, text: textToSend
     });
-    setChatMessage(''); fetchJobs();
+    fetchJobs();
   };
 
   const deliverWork = async (e, customJobId, fileName) => {
@@ -315,7 +349,6 @@ export default function App() {
       handleAuth={handleAuth} enterGuestMode={enterGuestMode} handleForgotPassword={handleForgotPassword} />
   );
 
-  // MAIN BUTTON = KITNE ORDERS MEIN NAYE MESSAGES HAIN (THREAD COUNT)
   const myContracts = jobs.filter(j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open');
   const threadsWithUnread = myContracts.filter(j => {
     if (activeTab === 'orders' && activeOrderJob?._id === j._id) return false;
@@ -337,6 +370,7 @@ export default function App() {
       localStorage.setItem('seenMsgsByJob', JSON.stringify(updated));
       return updated;
     });
+    axios.put(`${API_URL}/jobs/${jobId}/messages/read`, { readerName: user.name }).catch(() => {});
   };
 
   const markProposalsSeen = () => {
