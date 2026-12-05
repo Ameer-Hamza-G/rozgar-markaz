@@ -9,7 +9,7 @@ import TalentHub from './components/TalentHub';
 import Modals from './components/Modals';
 import { Navbar, Footer } from './components/NavbarAndFooter';
 
-const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
+const API_URL = 'https://vercel.app';
 const CATEGORIES = [
   'All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 
   'Marketing', 'Data & Analytics', 'Writing & Content'
@@ -35,7 +35,10 @@ export default function App() {
   const [deliveryUrl, setDeliveryUrl] = useState('');
   const [paymentModalJob, setPaymentModalJob] = useState(null);
 
-  const [seenMsgCount, setSeenMsgCount] = useState(() => Number(localStorage.getItem('seenMsgCount') || 0));
+  // Per-Order & Per-Job Seen Counters
+  const [seenMsgsByJob, setSeenMsgsByJob] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('seenMsgsByJob') || '{}'); } catch { return {}; }
+  });
   const [seenPropCount, setSeenPropCount] = useState(() => Number(localStorage.getItem('seenPropCount') || 0));
   const [seenInviteCount, setSeenInviteCount] = useState(() => Number(localStorage.getItem('seenInviteCount') || 0));
 
@@ -122,10 +125,13 @@ export default function App() {
 
   const handleAuth = async (e) => {
     e.preventDefault();
+    const cleanEmail = (formData.email || '').trim().toLowerCase();
+    const cleanName = (formData.name || '').trim() || cleanEmail.split('@')[0];
+
     try {
       if (isLogin) {
         const res = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
+          email: cleanEmail,
           password: formData.password,
           selectedRole: formData.role
         });
@@ -134,13 +140,13 @@ export default function App() {
         setUser(res.data.user);
       } else {
         await axios.post(`${API_URL}/register`, {
-          name: formData.name,
-          email: formData.email.trim(),
+          name: cleanName,
+          email: cleanEmail,
           password: formData.password,
           role: formData.role
         });
         const loginRes = await axios.post(`${API_URL}/login`, {
-          email: formData.email.trim(),
+          email: cleanEmail,
           password: formData.password,
           selectedRole: formData.role
         });
@@ -309,9 +315,14 @@ export default function App() {
       handleAuth={handleAuth} enterGuestMode={enterGuestMode} handleForgotPassword={handleForgotPassword} />
   );
 
+  // MAIN BUTTON = KITNE ORDERS MEIN NAYE MESSAGES HAIN (THREAD COUNT)
   const myContracts = jobs.filter(j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open');
-  const totalIncomingMsgs = myContracts.reduce((sum, j) => sum + (j.messages || []).filter(m => m.senderName !== user.name).length, 0);
-  const unreadMessages = activeTab === 'orders' ? 0 : Math.max(0, totalIncomingMsgs - seenMsgCount);
+  const threadsWithUnread = myContracts.filter(j => {
+    if (activeTab === 'orders' && activeOrderJob?._id === j._id) return false;
+    const incoming = (j.messages || []).filter(m => m.senderName !== user.name).length;
+    const seen = seenMsgsByJob[j._id] || 0;
+    return incoming > seen;
+  }).length;
 
   const myClientOpenJobs = jobs.filter(j => j.clientId?._id === user._id && j.status === 'open');
   const totalClientProposals = myClientOpenJobs.reduce((sum, j) => sum + (j.proposals || []).length, 0);
@@ -320,12 +331,12 @@ export default function App() {
   const totalInvites = (user.invitations || []).length;
   const unreadInvites = user.role === 'freelancer' ? Math.max(0, totalInvites - seenInviteCount) : 0;
 
-  const handleTabChange = (tabId) => {
-    setActiveTab(tabId);
-    if (tabId === 'orders') {
-      setSeenMsgCount(totalIncomingMsgs);
-      localStorage.setItem('seenMsgCount', String(totalIncomingMsgs));
-    }
+  const markJobMsgsSeen = (jobId, count) => {
+    setSeenMsgsByJob(prev => {
+      const updated = { ...prev, [jobId]: count };
+      localStorage.setItem('seenMsgsByJob', JSON.stringify(updated));
+      return updated;
+    });
   };
 
   const markProposalsSeen = () => {
@@ -341,14 +352,14 @@ export default function App() {
     ? [{ id: 'marketplace', label: 'Admin Dashboard', badge: 0 }]
     : [
         { id: 'marketplace', label: user.role === 'client' ? 'Client Hub' : 'Explore & Find Work', badge: user.role === 'client' ? unreadProposals : unreadInvites },
-        { id: 'orders', label: 'Messages & Orders', badge: unreadMessages },
+        { id: 'orders', label: 'Messages & Orders', badge: threadsWithUnread },
         { id: 'talent', label: user.role === 'client' ? 'Talent & Wallet' : 'My Profile & Wallet', badge: 0 }
       ];
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col justify-between">
       <div>
-        <Navbar user={user} activeTab={activeTab} setActiveTab={handleTabChange}
+        <Navbar user={user} activeTab={activeTab} setActiveTab={setActiveTab}
           switchRoleInstantly={switchRoleInstantly} logout={logout} navItems={navItems}
           onOpenProfile={() => setShowProfileModal(true)} />
 
@@ -361,7 +372,8 @@ export default function App() {
           {user.role !== 'admin' && activeTab === 'orders' && (
             <OrderRoom user={user} jobs={jobs} activeOrderJob={activeOrderJob} setActiveOrderJob={setActiveOrderJob}
               chatMessage={chatMessage} setChatMessage={setChatMessage} sendMessage={sendMessage}
-              deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl} deliverWork={deliverWork} setPaymentModalJob={setPaymentModalJob} />
+              deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl} deliverWork={deliverWork} setPaymentModalJob={setPaymentModalJob}
+              seenMsgsByJob={seenMsgsByJob} onMarkJobMsgsSeen={markJobMsgsSeen} />
           )}
 
           {user.role !== 'admin' && activeTab === 'talent' && (
@@ -372,13 +384,13 @@ export default function App() {
             <Marketplace user={user} categories={CATEGORIES} newJob={newJob} setNewJob={setNewJob} createJob={createJob}
               handleAIHelper={handleAIHelper} aiLoading={aiLoading} jobs={jobs} talentList={talentList}
               inviteFreelancer={inviteFreelancer} hireFreelancer={hireFreelancer} cancelJobClient={cancelJobClient}
-              setActiveOrderJob={setActiveOrderJob} setActiveTab={handleTabChange} setPaymentModalJob={setPaymentModalJob}
+              setActiveOrderJob={setActiveOrderJob} setActiveTab={setActiveTab} setPaymentModalJob={setPaymentModalJob}
               unreadProposalsCount={unreadProposals} onMarkProposalsSeen={markProposalsSeen} />
           )}
 
           {user.role === 'freelancer' && activeTab === 'marketplace' && (
             <FreelancerHub user={user} jobs={jobs} setSelectedJob={setSelectedJob} setActiveOrderJob={setActiveOrderJob}
-              setActiveTab={handleTabChange} deliverWork={deliverWork} deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl}
+              setActiveTab={setActiveTab} deliverWork={deliverWork} deliveryUrl={deliveryUrl} setDeliveryUrl={setDeliveryUrl}
               sendSupportMessage={sendSupportMessage} unreadInvitesCount={unreadInvites} onMarkInvitesSeen={markInvitesSeen} />
           )}
         </main>

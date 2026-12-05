@@ -38,22 +38,29 @@ app.get('/', (req, res) => res.json({ status: 'Rozgar Markaz API is Live!' }));
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-// Signup API
 app.post('/api/register', async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
-    if (role === 'admin') return res.status(403).json({ message: 'Admin signup not allowed' });
+    if (!email || !password) return res.status(400).json({ message: 'Email aur Password likhna zaroori hai!' });
+    const existing = await User.findOne({ email: email.toLowerCase().trim() });
+    if (existing) return res.status(400).json({ message: 'Ye Email pehle se register hai! Sign In karein.' });
     const hashedPassword = await bcrypt.hash(password, 10);
-    const user = await User.create({ name, email, password: hashedPassword, role });
-    res.status(201).json({ message: 'Account created successfully', user });
-  } catch (err) { res.status(400).json({ message: 'Email already exists' }); }
+    const user = await User.create({
+      name: name || email.split('@')[0],
+      email: email.toLowerCase().trim(),
+      password: hashedPassword,
+      role: role === 'admin' ? 'freelancer' : (role || 'freelancer')
+    });
+    const activeUser = user.toObject();
+    activeUser.role = role === 'client' ? 'client' : 'freelancer';
+    res.status(201).json({ message: 'Account created successfully', user: activeUser });
+  } catch (err) { res.status(400).json({ message: err.message || 'Registration failed' }); }
 });
 
-// Login API
 app.post('/api/login', async (req, res) => {
   try {
     const { email, password, selectedRole } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: email.toLowerCase().trim() });
     if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: 'Invalid email or password' });
     if (user.isBanned) return res.status(403).json({ message: 'Account suspended by Admin.' });
     if (selectedRole === 'admin' && user.role !== 'admin') return res.status(403).json({ message: 'Admin access denied.' });
@@ -67,11 +74,10 @@ app.post('/api/login', async (req, res) => {
   } catch (err) { res.status(500).json({ message: 'Server error' }); }
 });
 
-// Forgot Password Reset API
 app.post('/api/forgot-password', async (req, res) => {
   try {
     const { email, newPassword } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: email.toLowerCase().trim() });
     if (!user) return res.status(404).json({ message: 'No account found with this email.' });
     if (user.role === 'admin') return res.status(403).json({ message: 'Admin password can only be changed from Admin Panel.' });
     user.password = await bcrypt.hash(newPassword, 10);
@@ -80,7 +86,6 @@ app.post('/api/forgot-password', async (req, res) => {
   } catch (err) { res.status(500).json({ message: 'Reset failed' }); }
 });
 
-// Admin Change Password API (Purana Password Verify Kar Ke)
 app.post('/api/admin/change-password', async (req, res) => {
   try {
     const { adminId, oldPassword, newPassword } = req.body;
@@ -94,7 +99,6 @@ app.post('/api/admin/change-password', async (req, res) => {
   } catch (err) { res.status(500).json({ message: 'Error changing password' }); }
 });
 
-// Fast Heartbeat & Instant Offline APIs
 app.post('/api/users/:id/heartbeat', async (req, res) => {
   try {
     await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(), $inc: { totalMinutesSpent: 0.25 } });
@@ -199,7 +203,14 @@ app.post('/api/jobs/:id/hire', async (req, res) => {
 
 app.post('/api/jobs/:id/message', async (req, res) => {
   const job = await Job.findById(req.params.id);
-  job.messages.push(req.body);
+  const now = new Date();
+  job.messages.push({
+    senderName: req.body.senderName,
+    senderRole: req.body.senderRole,
+    text: req.body.text,
+    time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    createdAt: now.toISOString()
+  });
   await job.save();
   res.json(job);
 });

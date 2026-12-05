@@ -4,26 +4,56 @@ import { Send, ExternalLink, Upload, Download, FileText } from 'lucide-react';
 export default function OrderRoom({ 
   user, jobs, activeOrderJob, setActiveOrderJob, 
   chatMessage, setChatMessage, sendMessage, 
-  deliveryUrl, setDeliveryUrl, deliverWork, setPaymentModalJob 
+  deliveryUrl, setDeliveryUrl, deliverWork, setPaymentModalJob,
+  seenMsgsByJob = {}, onMarkJobMsgsSeen
 }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const chatContainerRef = useRef(null);
+  const firstUnreadRef = useRef(null);
+  const lastScrolledJobIdRef = useRef(null);
 
   const myContracts = jobs.filter(
     j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
   );
 
-  // WhatsApp-style Auto-Scroll jab bhi naya message send ya receive ho
-  useEffect(() => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  }, [activeOrderJob?.messages?.length, activeOrderJob?._id]);
+  // Har order ke incoming messages aur unread count nikalein
+  const getUnreadCountForJob = (job) => {
+    const incoming = (job.messages || []).filter(m => m.senderName !== user.name);
+    const seen = seenMsgsByJob[job._id] || 0;
+    return Math.max(0, incoming.length - seen);
+  };
 
-  // User ki apni device ke timezone ke mutabiq exact time format karein
-  const formatLocalTime = (msg) => {
+  // Jab user kisi order par click kare to us ke messages ko "Seen" mark karein
+  const handleSelectOrder = (job) => {
+    lastScrolledJobIdRef.current = null;
+    setActiveOrderJob(job);
+    if (onMarkJobMsgsSeen) {
+      const incomingCount = (job.messages || []).filter(m => m.senderName !== user.name).length;
+      onMarkJobMsgsSeen(job._id, incomingCount);
+    }
+  };
+
+  // Smart Scroll: Pehla unread message screen ke darmiyan (middle) mein layein
+  useEffect(() => {
+    const container = chatContainerRef.current;
+    if (!container || !activeOrderJob) return;
+
+    if (firstUnreadRef.current && lastScrolledJobIdRef.current !== activeOrderJob._id) {
+      const offsetTop = firstUnreadRef.current.offsetTop;
+      const halfHeight = container.clientHeight / 2;
+      container.scrollTop = Math.max(0, offsetTop - halfHeight);
+      lastScrolledJobIdRef.current = activeOrderJob._id;
+    } else if (!firstUnreadRef.current) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [activeOrderJob?._id, activeOrderJob?.messages?.length]);
+
+  const formatMessageTime = (msg) => {
     if (msg.createdAt) {
-      return new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const d = new Date(msg.createdAt);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
     }
     return msg.time || '';
   };
@@ -50,22 +80,43 @@ export default function OrderRoom({
   const [uploadedFileName, uploadedFileData] = hasUploadedFile
     ? activeOrderJob.deliveryLink.split('|||')
     : [null, activeOrderJob?.deliveryLink];
+  // Active chat mein pehle unread message ka index dhoondein
+  const activeMsgs = activeOrderJob?.messages || [];
+  const seenInActive = activeOrderJob ? (seenMsgsByJob[activeOrderJob._id] || 0) : 0;
+  let incomingCounter = 0;
+  const firstUnreadMsgIndex = activeMsgs.findIndex(m => {
+    if (m.senderName !== user.name) {
+      incomingCounter += 1;
+      return incomingCounter > seenInActive;
+    }
+    return false;
+  });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div className="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
         <h2 className="font-black text-lg">Messages & Orders</h2>
         {myContracts.length === 0 && <p className="text-xs text-gray-400">No active orders yet.</p>}
-        {myContracts.map(job => (
-          <div key={job._id} onClick={() => setActiveOrderJob(job)}
-            className={`p-4 rounded-xl border cursor-pointer transition ${activeOrderJob?._id === job._id ? 'border-emerald-600 bg-emerald-50/50' : 'hover:bg-slate-50'}`}>
-            <div className="flex justify-between items-start gap-2">
-              <h3 className="font-bold text-sm">{job.title}</h3>
-              <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-900 text-white">{job.status}</span>
+        {myContracts.map(job => {
+          const unreadCount = activeOrderJob?._id === job._id ? 0 : getUnreadCountForJob(job);
+          return (
+            <div key={job._id} onClick={() => handleSelectOrder(job)}
+              className={`relative p-4 rounded-xl border cursor-pointer transition ${activeOrderJob?._id === job._id ? 'border-emerald-600 bg-emerald-50/50' : 'hover:bg-slate-50'}`}>
+              <div className="flex justify-between items-start gap-2">
+                <h3 className="font-bold text-sm">{job.title}</h3>
+                <div className="flex items-center gap-1.5">
+                  {unreadCount > 0 && (
+                    <span className="bg-red-600 text-white text-[10px] font-black min-w-[20px] h-[20px] px-1.5 rounded-full flex items-center justify-center">
+                      {unreadCount}
+                    </span>
+                  )}
+                  <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-900 text-white">{job.status}</span>
+                </div>
+              </div>
+              <p className="text-xs text-gray-500 mt-1">Agreed Budget: PKR {job.budget}</p>
             </div>
-            <p className="text-xs text-gray-500 mt-1">Agreed Budget: PKR {job.budget}</p>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
@@ -83,19 +134,37 @@ export default function OrderRoom({
               </span>
             </div>
 
-            <div ref={chatContainerRef} className="bg-slate-50 rounded-xl p-4 h-64 overflow-y-auto space-y-3 border scroll-smooth">
-              {activeOrderJob.messages?.length === 0 && <p className="text-xs text-center text-gray-400 mt-24">Start chatting with your partner...</p>}
-              {activeOrderJob.messages?.map((m, i) => (
-                <div key={i} className={`flex flex-col ${m.senderName === user.name ? 'items-end' : 'items-start'}`}>
-                  <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole}) • {formatLocalTime(m)}</span>
-                  <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${m.senderName === user.name ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
-                    {m.text}
+            <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-72 overflow-y-auto space-y-3 border scroll-smooth">
+              {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-28">Start chatting with your partner...</p>}
+              {activeMsgs.map((m, i) => {
+                const isFirstUnread = i === firstUnreadMsgIndex;
+                return (
+                  <div key={i} ref={isFirstUnread ? firstUnreadRef : null}
+                    className={`flex flex-col ${m.senderName === user.name ? 'items-end' : 'items-start'}`}>
+                    {isFirstUnread && (
+                      <div className="w-full text-center my-2">
+                        <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">
+                          New Unread Messages ↓
+                        </span>
+                      </div>
+                    )}
+                    <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole}) • {formatMessageTime(m)}</span>
+                    <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${m.senderName === user.name ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
+                      {m.text}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
-            <form onSubmit={sendMessage} className="flex gap-2">
+            <form onSubmit={(e) => {
+              firstUnreadRef.current = null;
+              sendMessage(e);
+              if (onMarkJobMsgsSeen) {
+                const incomingCount = (activeOrderJob.messages || []).filter(m => m.senderName !== user.name).length;
+                onMarkJobMsgsSeen(activeOrderJob._id, incomingCount);
+              }
+            }} className="flex gap-2">
               <input type="text" placeholder="Type a message..." className="flex-1 p-3 border rounded-xl text-sm"
                 value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
               <button className="bg-slate-900 text-white px-5 rounded-xl font-bold flex items-center gap-1 text-sm">
