@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck } from 'lucide-react';
+import axios from 'axios';
+import { Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck, Paperclip, X } from 'lucide-react';
+
+const API_URL = 'https://vercel.app';
 
 export default function OrderRoom({ 
   user, jobs, activeOrderJob, setActiveOrderJob, 
@@ -8,6 +11,8 @@ export default function OrderRoom({
   seenMsgsByJob = {}, onMarkJobMsgsSeen
 }) {
   const [selectedFile, setSelectedFile] = useState(null);
+  const [chatAttachment, setChatAttachment] = useState(null);
+  const [sendingAttachment, setSendingAttachment] = useState(false);
   const [liveBannerVisible, setLiveBannerVisible] = useState(false);
   const prevMsgCountRef = useRef(0);
   const chatContainerRef = useRef(null);
@@ -29,6 +34,7 @@ export default function OrderRoom({
   const handleSelectOrder = (job) => {
     lastScrolledJobIdRef.current = null;
     setLiveBannerVisible(false);
+    setChatAttachment(null);
     setActiveOrderJob(job);
     prevMsgCountRef.current = (job.messages || []).length;
     if (onMarkJobMsgsSeen) {
@@ -90,6 +96,72 @@ export default function OrderRoom({
     return <Check className="w-3.5 h-3.5 text-emerald-200/70 inline ml-1" title="Sent" />;
   };
 
+  const handleChatFilePick = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      alert('Chat file size 8MB se kam rakhein!');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setChatAttachment({ name: file.name, dataUrl: reader.result });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleChatSubmit = async (e) => {
+    e.preventDefault();
+    firstUnreadRef.current = null;
+    if (!activeOrderJob) return;
+
+    if (chatAttachment) {
+      if (sendingAttachment) return;
+      setSendingAttachment(true);
+      const fileToSend = chatAttachment;
+      const caption = chatMessage.trim();
+      setChatAttachment(null);
+      setChatMessage('');
+
+      const now = new Date();
+      const packedText = `FILE:::${fileToSend.name}:::${fileToSend.dataUrl}:::${caption}`;
+      const tempMsg = {
+        senderId: user._id,
+        senderName: user.name,
+        senderRole: user.role,
+        text: packedText,
+        status: 'sent',
+        time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        createdAt: now.toISOString()
+      };
+
+      setActiveOrderJob(prev => prev ? { ...prev, messages: [...(prev.messages || []), tempMsg] } : null);
+
+      try {
+        await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/message`, {
+          senderId: user._id,
+          senderName: user.name,
+          senderRole: user.role,
+          text: caption,
+          fileName: fileToSend.name,
+          fileData: fileToSend.dataUrl
+        });
+      } catch (err) {
+        alert('File send karne mein masla aaya!');
+      } finally {
+        setSendingAttachment(false);
+      }
+    } else {
+      if (!chatMessage.trim()) return;
+      sendMessage(e);
+    }
+
+    if (onMarkJobMsgsSeen) {
+      const incomingCount = (activeOrderJob.messages || []).filter(m => !isFromMe(m)).length;
+      onMarkJobMsgsSeen(activeOrderJob._id, incomingCount);
+    }
+  };
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -112,6 +184,7 @@ export default function OrderRoom({
   const [uploadedFileName, uploadedFileData] = hasUploadedFile
     ? activeOrderJob.deliveryLink.split('|||')
     : [null, activeOrderJob?.deliveryLink];
+
   const activeMsgs = activeOrderJob?.messages || [];
   const seenInActive = activeOrderJob ? (seenMsgsByJob[activeOrderJob._id] || 0) : 0;
   let incomingCounter = 0;
@@ -122,6 +195,33 @@ export default function OrderRoom({
     }
     return false;
   });
+
+  const renderMessageContent = (rawText, mine) => {
+    if (typeof rawText === 'string' && rawText.startsWith('FILE:::')) {
+      const parts = rawText.split(':::');
+      const fName = parts[1] || 'Attachment';
+      const fData = parts[2] || '#';
+      const caption = parts.slice(3).join(':::');
+      return (
+        <div className="space-y-2">
+          <a
+            href={fData}
+            download={fName}
+            className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition ${
+              mine
+                ? 'bg-emerald-700/80 border-emerald-400/40 text-white hover:bg-emerald-800'
+                : 'bg-slate-100 border-slate-200 text-slate-900 hover:bg-slate-200'
+            }`}
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-[200px]">{fName}</span>
+          </a>
+          {caption && <p className="text-sm">{caption}</p>}
+        </div>
+      );
+    }
+    return <span>{rawText}</span>;
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -152,7 +252,7 @@ export default function OrderRoom({
 
       <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
         {!activeOrderJob ? (
-          <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat & File Delivery.</div>
+          <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat & File Sharing.</div>
         ) : (
           <div className="space-y-6">
             <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-2">
@@ -172,7 +272,7 @@ export default function OrderRoom({
             )}
 
             <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-72 overflow-y-auto space-y-3 border scroll-smooth">
-              {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-28">Start chatting with your partner...</p>}
+              {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-28">Start chatting or share project files with your partner...</p>}
               {activeMsgs.map((m, i) => {
                 const isFirstUnread = i === firstUnreadMsgIndex;
                 const mine = isFromMe(m);
@@ -188,7 +288,7 @@ export default function OrderRoom({
                     )}
                     <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
                     <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
-                      <span>{m.text}</span>
+                      {renderMessageContent(m.text, mine)}
                       <span className={`block text-[9px] text-right mt-1 ${mine ? 'text-emerald-100' : 'text-gray-400'}`}>
                         {formatMessageTime(m)}
                         {mine && renderTicks(m.status)}
@@ -198,19 +298,29 @@ export default function OrderRoom({
                 );
               })}
             </div>
+            {chatAttachment && (
+              <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs">
+                <span className="font-bold text-emerald-800 flex items-center gap-1.5 truncate">
+                  <FileText className="w-4 h-4 shrink-0" /> Attached: {chatAttachment.name}
+                </span>
+                <button type="button" onClick={() => setChatAttachment(null)} className="text-red-600 hover:text-red-800 p-1">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
-            <form onSubmit={(e) => {
-              firstUnreadRef.current = null;
-              sendMessage(e);
-              if (onMarkJobMsgsSeen) {
-                const incomingCount = (activeOrderJob.messages || []).filter(m => !isFromMe(m)).length;
-                onMarkJobMsgsSeen(activeOrderJob._id, incomingCount);
-              }
-            }} className="flex gap-2">
-              <input type="text" placeholder="Type a message..." className="flex-1 p-3 border rounded-xl text-sm"
+            <form onSubmit={handleChatSubmit} className="flex gap-2 items-center">
+              <label title="Attach File (PDF, ZIP, Image, Docs)"
+                className="cursor-pointer bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-400 text-slate-700 hover:text-emerald-700 p-3 rounded-xl transition">
+                <Paperclip className="w-4 h-4" />
+                <input type="file" className="hidden" onChange={handleChatFilePick} />
+              </label>
+              <input type="text" placeholder={chatAttachment ? "Add a note with this file (optional)..." : "Type a message or attach a file..."}
+                className="flex-1 p-3 border rounded-xl text-sm"
                 value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
-              <button className="bg-slate-900 text-white px-5 rounded-xl font-bold flex items-center gap-1 text-sm">
-                <Send className="w-4 h-4" /> Send
+              <button disabled={sendingAttachment || (!chatMessage.trim() && !chatAttachment)}
+                className="bg-slate-900 disabled:bg-gray-300 text-white px-5 py-3 rounded-xl font-bold flex items-center gap-1 text-sm">
+                <Send className="w-4 h-4" /> {sendingAttachment ? 'Sending...' : 'Send'}
               </button>
             </form>
 

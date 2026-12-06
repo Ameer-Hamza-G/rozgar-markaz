@@ -9,14 +9,19 @@ export default function AdminDashboard({ adminData, deleteJobAdmin, toggleBanUse
 
   if (!adminData) return <div className="p-10 text-center">Loading Admin Command Center...</div>;
 
-  // 25 seconds se zyada inactive user foran Offline dikhega
   const twentyFiveSecsAgo = new Date(Date.now() - 25 * 1000);
+
+  const totalRev = Number(adminData.totalRevenue) || 0;
+  const totalUsers = Number(adminData.totalUsers) || 1;
+  const totalJobs = Number(adminData.totalJobs) || 1;
+  const completedOrders = (adminData.transactions || []).length;
+
   const growthBars = [
-    { label: 'Mon', rev: 35 },
-    { label: 'Tue', rev: 50 },
-    { label: 'Wed', rev: 65 },
-    { label: 'Thu', rev: 80 },
-    { label: 'Live', rev: 100 }
+    { label: 'Users', value: totalUsers, heightPx: Math.min(150, Math.max(36, totalUsers * 18)), color: 'from-blue-600 to-cyan-400' },
+    { label: 'Total Jobs', value: totalJobs, heightPx: Math.min(150, Math.max(36, totalJobs * 22)), color: 'from-purple-600 to-indigo-400' },
+    { label: 'Completed', value: completedOrders, heightPx: Math.min(150, Math.max(32, completedOrders * 28)), color: 'from-amber-500 to-yellow-400' },
+    { label: 'Online Now', value: adminData.onlineUsersCount || 0, heightPx: Math.min(150, Math.max(32, (adminData.onlineUsersCount || 1) * 30)), color: 'from-green-600 to-emerald-400' },
+    { label: 'Revenue (PKR)', value: totalRev.toLocaleString(), heightPx: totalRev > 0 ? Math.min(155, Math.max(55, Math.round(totalRev / 100))) : 40, color: 'from-emerald-600 to-teal-400' }
   ];
 
   const onPassSubmit = (e) => {
@@ -67,19 +72,23 @@ export default function AdminDashboard({ adminData, deleteJobAdmin, toggleBanUse
           <Lock className="w-3.5 h-3.5" /> Change Admin Password
         </button>
       </div>
-      {tab === 'analytics' && (
+            {tab === 'analytics' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white p-6 rounded-2xl border shadow-sm">
             <h3 className="font-bold text-base mb-4 flex items-center gap-2"><TrendingUp className="w-5 h-5 text-emerald-600" /> Website Traffic & Revenue Growth</h3>
-            <div className="h-48 flex items-end justify-around gap-4 pt-6 border-b pb-2">
+            <div className="h-56 flex items-end justify-around gap-3 pt-6 px-2 border-b bg-slate-50/70 rounded-xl pb-3">
               {growthBars.map((b, idx) => (
-                <div key={idx} className="flex flex-col items-center gap-2 flex-1">
-                  <div className="w-full max-w-[45px] bg-gradient-to-t from-emerald-600 to-teal-400 rounded-t-xl transition-all" style={{ height: `${b.rev}%` }}></div>
-                  <span className="text-xs font-bold text-gray-500">{b.label}</span>
+                <div key={idx} className="flex flex-col items-center justify-end gap-1.5 flex-1 h-full">
+                  <span className="text-[11px] font-black text-slate-800">{b.value}</span>
+                  <div
+                    className={`w-full max-w-[46px] bg-gradient-to-t ${b.color} rounded-t-xl shadow-sm transition-all duration-500`}
+                    style={{ height: `${b.heightPx}px` }}
+                  ></div>
+                  <span className="text-[11px] font-bold text-gray-600 text-center">{b.label}</span>
                 </div>
               ))}
             </div>
-            <p className="text-xs text-gray-400 mt-3">Live growth projection based on active platform activity.</p>
+            <p className="text-xs text-gray-400 mt-3">Real-time platform metrics updated automatically from live database activity.</p>
           </div>
 
           <div className="bg-white p-6 rounded-2xl border shadow-sm overflow-x-auto">

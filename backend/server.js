@@ -112,6 +112,7 @@ app.post('/api/users/:id/offline', async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false }); }
 });
+
 app.put('/api/users/:id/profile', async (req, res) => {
   try {
     const { tagline, bio, hourlyRate, category, skills } = req.body;
@@ -158,7 +159,6 @@ app.post('/api/users/:id/withdraw', async (req, res) => {
   await user.save();
   res.json({ message: `PKR ${amount} withdrawal initiated!`, walletBalance: user.walletBalance });
 });
-
 app.post('/api/jobs', async (req, res) => {
   const job = await Job.create(req.body);
   res.status(201).json(job);
@@ -209,11 +209,15 @@ app.post('/api/jobs/:id/hire', async (req, res) => {
 app.post('/api/jobs/:id/message', async (req, res) => {
   const job = await Job.findById(req.params.id);
   const now = new Date();
+  let messageText = req.body.text || '';
+  if (req.body.fileName && req.body.fileData) {
+    messageText = `FILE:::${req.body.fileName}:::${req.body.fileData}:::${messageText}`;
+  }
   job.messages.push({
     senderId: req.body.senderId,
     senderName: req.body.senderName,
     senderRole: req.body.senderRole,
-    text: req.body.text,
+    text: messageText,
     status: 'sent',
     time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     createdAt: now.toISOString()
