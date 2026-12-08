@@ -349,15 +349,14 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  PlusCircle, Sparkles, Briefcase, Users, Trash2, CheckCircle2,
-  Clock, Send, UserPlus, MessageSquare, DollarSign, Award
+  PlusCircle, Sparkles, Briefcase, Users, Trash2,
+  Clock, UserPlus
 } from 'lucide-react';
 
 export default function Marketplace({
   user, categories = [], newJob, setNewJob, createJob,
   handleAIHelper, aiLoading, jobs = [], talentList = [],
   inviteFreelancer, hireFreelancer, cancelJobClient,
-  setActiveOrderJob, setActiveTab, setPaymentModalJob,
   unreadProposalsCount = 0, onMarkProposalsSeen,
   externalView, onNavigateSubView
 }) {
@@ -379,9 +378,15 @@ export default function Marketplace({
     if (nextView === 'myjobs' && onMarkProposalsSeen) onMarkProposalsSeen();
   };
 
-  const myOpenJobs = jobs.filter(j => (j.clientId?._id === user._id || j.clientId === user._id) && j.status === 'open');
-  const myActiveContracts = jobs.filter(j => (j.clientId?._id === user._id || j.clientId === user._id) && j.status !== 'open');
-  const freelancers = talentList.filter(t => t._id !== user._id && t.role !== 'admin');
+  const myOpenJobs = jobs.filter(
+    j => (j.clientId?._id === user._id || j.clientId === user._id) && j.status === 'open'
+  );
+  const myActiveContracts = jobs.filter(
+    j => (j.clientId?._id === user._id || j.clientId === user._id) && j.status !== 'open'
+  );
+  const freelancers = talentList.filter(
+    t => t._id !== user._id && t.role !== 'admin'
+  );
 
   const handleSendInvite = (e) => {
     e.preventDefault();
@@ -396,12 +401,21 @@ export default function Marketplace({
     <div className="space-y-6">
       <div className="bg-white p-3.5 rounded-2xl border shadow-sm flex flex-wrap justify-between items-center gap-3">
         <div className="flex gap-2 flex-wrap">
-          <button onClick={() => changeSubView('post')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'post' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>
+          <button
+            onClick={() => changeSubView('post')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+              view === 'post' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
             <PlusCircle className="w-4 h-4" /> Post a New Job
           </button>
-          <button onClick={() => changeSubView('myjobs')}
-            className={`relative px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'myjobs' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'}`}>
+
+          <button
+            onClick={() => changeSubView('myjobs')}
+            className={`relative px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+              view === 'myjobs' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'
+            }`}
+          >
             <Briefcase className="w-4 h-4" /> My Jobs & Proposals ({myOpenJobs.length})
             {unreadProposalsCount > 0 && (
               <span className="bg-red-600 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
@@ -409,8 +423,13 @@ export default function Marketplace({
               </span>
             )}
           </button>
-          <button onClick={() => changeSubView('talent')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'talent' ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-700'}`}>
+
+          <button
+            onClick={() => changeSubView('talent')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+              view === 'talent' ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-700'
+            }`}
+          >
             <Users className="w-4 h-4" /> Browse & Invite Talent ({freelancers.length})
           </button>
         </div>
@@ -424,57 +443,97 @@ export default function Marketplace({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 bg-white rounded-3xl border shadow-sm p-6 sm:p-8 space-y-5">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Client Workspace</span>
-              <h1 className="text-2xl font-black text-slate-900 mt-1">Post a Project & Hire Top Talent</h1>
-              <p className="text-xs text-gray-500 mt-1">Describe your requirements and receive competitive bids within minutes.</p>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">
+                Client Workspace
+              </span>
+              <h1 className="text-2xl font-black text-slate-900 mt-1">
+                Post a Project & Hire Top Talent
+              </h1>
+              <p className="text-xs text-gray-500 mt-1">
+                Describe your requirements and receive competitive bids within minutes.
+              </p>
             </div>
 
             <form onSubmit={createJob} className="space-y-4">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Project Title</label>
-                <input type="text" required placeholder="e.g. Build a React E-Commerce Website"
-                  value={newJob.title} onChange={e => setNewJob({ ...newJob, title: e.target.value })}
-                  className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Build a React E-Commerce Website"
+                  value={newJob.title}
+                  onChange={e => setNewJob({ ...newJob, title: e.target.value })}
+                  className="w-full p-3 border rounded-xl text-xs bg-slate-50"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Category</label>
-                  <select value={newJob.category} onChange={e => setNewJob({ ...newJob, category: e.target.value })}
-                    className="w-full p-3 border rounded-xl text-xs bg-slate-50">
+                  <select
+                    value={newJob.category}
+                    onChange={e => setNewJob({ ...newJob, category: e.target.value })}
+                    className="w-full p-3 border rounded-xl text-xs bg-slate-50"
+                  >
                     {categories.filter(c => c !== 'All').map(c => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
                 </div>
+
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Budget (PKR)</label>
-                  <input type="number" required min="500" placeholder="e.g. 15000"
-                    value={newJob.budget} onChange={e => setNewJob({ ...newJob, budget: e.target.value })}
-                    className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+                  <input
+                    type="number"
+                    required
+                    min="500"
+                    placeholder="e.g. 15000"
+                    value={newJob.budget}
+                    onChange={e => setNewJob({ ...newJob, budget: e.target.value })}
+                    className="w-full p-3 border rounded-xl text-xs bg-slate-50"
+                  />
                 </div>
+
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Delivery Time (Days)</label>
-                  <input type="number" required min="1" max="90"
-                    value={newJob.deliveryDays} onChange={e => setNewJob({ ...newJob, deliveryDays: e.target.value })}
-                    className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="90"
+                    value={newJob.deliveryDays}
+                    onChange={e => setNewJob({ ...newJob, deliveryDays: e.target.value })}
+                    className="w-full p-3 border rounded-xl text-xs bg-slate-50"
+                  />
                 </div>
               </div>
 
               <div>
                 <div className="flex justify-between items-center mb-1">
                   <label className="text-xs font-bold text-slate-700">Detailed Project Description</label>
-                  <button type="button" onClick={() => handleAIHelper('job')} disabled={aiLoading}
-                    className="text-[11px] font-bold bg-purple-100 text-purple-800 px-3 py-1 rounded-lg flex items-center gap-1 hover:bg-purple-200">
+                  <button
+                    type="button"
+                    onClick={() => handleAIHelper('job')}
+                    disabled={aiLoading}
+                    className="text-[11px] font-bold bg-purple-100 text-purple-800 px-3 py-1 rounded-lg flex items-center gap-1 hover:bg-purple-200"
+                  >
                     <Sparkles className="w-3.5 h-3.5" /> {aiLoading ? 'Writing...' : 'Auto-Write with AI'}
                   </button>
                 </div>
-                <textarea required rows={4} placeholder="Explain deliverables, tech stack, and goals..."
-                  value={newJob.description} onChange={e => setNewJob({ ...newJob, description: e.target.value })}
-                  className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="Explain deliverables, tech stack, and goals..."
+                  value={newJob.description}
+                  onChange={e => setNewJob({ ...newJob, description: e.target.value })}
+                  className="w-full p-3 border rounded-xl text-xs bg-slate-50"
+                />
               </div>
 
-              <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-2xl text-xs font-black">
+              <button
+                type="submit"
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-2xl text-xs font-black"
+              >
                 Publish Job Now
               </button>
             </form>
@@ -495,8 +554,10 @@ export default function Marketplace({
                   <p className="text-[10px] text-slate-300 uppercase font-bold">Total Proposals</p>
                 </div>
               </div>
-              <button onClick={() => changeSubView('myjobs')}
-                className="w-full bg-white text-slate-900 py-2.5 rounded-xl text-xs font-black mt-2">
+              <button
+                onClick={() => changeSubView('myjobs')}
+                className="w-full bg-white text-slate-900 py-2.5 rounded-xl text-xs font-black mt-2"
+              >
                 Review Received Proposals
               </button>
             </div>
@@ -506,11 +567,17 @@ export default function Marketplace({
 
       {view === 'myjobs' && (
         <div className="space-y-6">
-          <h2 className="text-xl font-black text-slate-900">My Open Jobs & Received Proposals ({myOpenJobs.length})</h2>
+          <h2 className="text-xl font-black text-slate-900">
+            My Open Jobs & Received Proposals ({myOpenJobs.length})
+          </h2>
+
           {myOpenJobs.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border text-center space-y-3">
               <p className="text-sm font-bold text-gray-500">Abhi aap ki koi open job maujood nahi hai.</p>
-              <button onClick={() => changeSubView('post')} className="bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold">
+              <button
+                onClick={() => changeSubView('post')}
+                className="bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold"
+              >
                 Post Your First Job
               </button>
             </div>
@@ -521,16 +588,25 @@ export default function Marketplace({
                   <div className="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full">{job.category}</span>
-                        <span className="text-xs text-gray-400 flex items-center gap-1"><Clock className="w-3 h-3" /> {job.deliveryDays} Days</span>
+                        <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full">
+                          {job.category}
+                        </span>
+                        <span className="text-xs text-gray-400 flex items-center gap-1">
+                          <Clock className="w-3 h-3" /> {job.deliveryDays} Days
+                        </span>
                       </div>
                       <h3 className="text-lg font-black text-slate-900 mt-1">{job.title}</h3>
                       <p className="text-xs text-gray-600 mt-1">{job.description}</p>
                     </div>
+
                     <div className="text-right space-y-2">
-                      <p className="text-lg font-black text-slate-900">PKR {Number(job.budget).toLocaleString()}</p>
-                      <button onClick={() => cancelJobClient(job._id)}
-                        className="text-xs font-bold text-red-600 bg-red-50 px-3 py-1.5 rounded-lg flex items-center gap-1 ml-auto">
+                      <p className="text-lg font-black text-slate-900">
+                        PKR {Number(job.budget).toLocaleString()}
+                      </p>
+                      <button
+                        onClick={() => cancelJobClient(job._id)}
+                        className="text-xs font-bold text-red-600 bg-red-50 px-3 py-1.5 rounded-lg flex items-center gap-1 ml-auto"
+                      >
                         <Trash2 className="w-3.5 h-3.5" /> Cancel Job
                       </button>
                     </div>
@@ -540,8 +616,11 @@ export default function Marketplace({
                     <h4 className="text-xs font-black uppercase text-slate-600">
                       Proposals Received ({(job.proposals || []).length})
                     </h4>
+
                     {(job.proposals || []).length === 0 ? (
-                      <p className="text-xs text-gray-400 bg-slate-50 p-3 rounded-xl">No proposals yet. You can also invite freelancers directly!</p>
+                      <p className="text-xs text-gray-400 bg-slate-50 p-3 rounded-xl">
+                        No proposals yet. You can also invite freelancers directly!
+                      </p>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {job.proposals.map((prop, idx) => (
@@ -555,8 +634,11 @@ export default function Marketplace({
                               </div>
                               <p className="text-xs text-gray-600 mt-2">{prop.coverLetter}</p>
                             </div>
-                            <button onClick={() => hireFreelancer(job._id, prop.freelancerId?._id || prop.freelancerId, prop.bidAmount)}
-                              className="w-full bg-slate-900 hover:bg-emerald-600 text-white py-2 rounded-xl text-xs font-bold transition">
+
+                            <button
+                              onClick={() => hireFreelancer(job._id, prop.freelancerId?._id || prop.freelancerId, prop.bidAmount)}
+                              className="w-full bg-slate-900 hover:bg-emerald-600 text-white py-2 rounded-xl text-xs font-bold transition"
+                            >
                               Hire Freelancer & Start Contract
                             </button>
                           </div>
@@ -573,7 +655,10 @@ export default function Marketplace({
 
       {view === 'talent' && (
         <div className="space-y-5">
-          <h2 className="text-xl font-black text-slate-900">Available Freelancers & Specialists ({freelancers.length})</h2>
+          <h2 className="text-xl font-black text-slate-900">
+            Available Freelancers & Specialists ({freelancers.length})
+          </h2>
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {freelancers.map(dev => (
               <div key={dev._id} className="bg-white rounded-2xl border shadow-sm p-5 flex flex-col justify-between space-y-4">
@@ -587,19 +672,30 @@ export default function Marketplace({
                       <p className="text-[11px] text-gray-500">{dev.tagline || 'Verified Freelancer'}</p>
                     </div>
                   </div>
-                  <p className="text-xs text-gray-600 mt-3 line-clamp-2">{dev.bio || 'Ready to deliver quality projects.'}</p>
+                  <p className="text-xs text-gray-600 mt-3 line-clamp-2">
+                    {dev.bio || 'Ready to deliver quality projects.'}
+                  </p>
                   <div className="flex flex-wrap gap-1.5 mt-3">
                     {(dev.skills || ['Web Dev', 'UI/UX']).slice(0, 4).map((s, i) => (
-                      <span key={i} className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded">{s}</span>
+                      <span key={i} className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded">
+                        {s}
+                      </span>
                     ))}
                   </div>
                 </div>
-                <button onClick={() => {
-                  if (myOpenJobs.length === 0) { alert('Pehle kam az kam ek open job post karein!'); changeSubView('post'); return; }
-                  setInviteModalTalent(dev);
-                  setSelectedInviteJobId(myOpenJobs[0]._id);
-                }}
-                  className="w-full bg-purple-600 hover:bg-purple-700 text-white py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5">
+
+                <button
+                  onClick={() => {
+                    if (myOpenJobs.length === 0) {
+                      alert('Pehle kam az kam ek open job post karein!');
+                      changeSubView('post');
+                      return;
+                    }
+                    setInviteModalTalent(dev);
+                    setSelectedInviteJobId(myOpenJobs[0]._id);
+                  }}
+                  className="w-full bg-purple-600 hover:bg-purple-700 text-white py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+                >
                   <UserPlus className="w-3.5 h-3.5" /> Invite to Job
                 </button>
               </div>
@@ -615,16 +711,32 @@ export default function Marketplace({
             <form onSubmit={handleSendInvite} className="space-y-3">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Select Your Open Job</label>
-                <select value={selectedInviteJobId} onChange={e => setSelectedInviteJobId(e.target.value)}
-                  className="w-full p-2.5 border rounded-xl text-xs bg-slate-50">
+                <select
+                  value={selectedInviteJobId}
+                  onChange={e => setSelectedInviteJobId(e.target.value)}
+                  className="w-full p-2.5 border rounded-xl text-xs bg-slate-50"
+                >
                   {myOpenJobs.map(j => (
-                    <option key={j._id} value={j._id}>{j.title} (PKR {j.budget})</option>
+                    <option key={j._id} value={j._id}>
+                      {j.title} (PKR {j.budget})
+                    </option>
                   ))}
                 </select>
               </div>
               <div className="flex gap-2 justify-end pt-2">
-                <button type="button" onClick={() => setInviteModalTalent(null)} className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl text-xs font-bold bg-purple-600 text-white">Send Invitation</button>
+                <button
+                  type="button"
+                  onClick={() => setInviteModalTalent(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-purple-600 text-white"
+                >
+                  Send Invitation
+                </button>
               </div>
             </form>
           </div>
