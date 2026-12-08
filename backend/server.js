@@ -12,7 +12,7 @@ const Transaction = require('./models/Transaction');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '200mb' }));
+app.use(express.json({ limit: '50mb' }));
 
 let isConnected = false;
 const connectDB = async () => {
@@ -27,6 +27,28 @@ const connectDB = async () => {
       name: 'Super Admin', email: 'admin@rozgarmarkaz.com', password: hashedPassword, role: 'admin', walletBalance: 0
     });
   }
+};
+
+// Auto-cleanup chat files older than 3 days
+const cleanupExpiredChatFiles = async () => {
+  try {
+    const now = new Date();
+    const jobsWithExpiredFiles = await Job.find({
+      'messages.fileExpiresAt': { $ne: null, $lte: now },
+      'messages.fileData': { $ne: '' }
+    });
+    for (const job of jobsWithExpiredFiles) {
+      let modified = false;
+      job.messages.forEach(m => {
+        if (m.fileExpiresAt && new Date(m.fileExpiresAt) <= now && m.fileData) {
+          m.fileData = '';
+          m.text = m.text || `[File "${m.fileName}" expired and removed after 3 days]`;
+          modified = true;
+        }
+      });
+      if (modified) await job.save();
+    }
+  } catch (e) {}
 };
 
 app.use(async (req, res, next) => {
@@ -62,7 +84,7 @@ app.post('/api/login', async (req, res) => {
     const { email, password, selectedRole } = req.body;
     const user = await User.findOne({ email: email.toLowerCase().trim() });
     if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: 'Invalid email or password' });
-    if (user.isBanned) return res.status(403).json({ message: 'Account suspended by Admin.' });
+    if (user.isBanned) return res.status(403).json({ message: 'Your account has been suspended by Admin.' });
     if (selectedRole === 'admin' && user.role !== 'admin') return res.status(403).json({ message: 'Admin access denied.' });
     user.lastActive = new Date();
     await user.save();
@@ -98,10 +120,15 @@ app.post('/api/admin/change-password', async (req, res) => {
     res.json({ message: 'Admin password kamyabi se tabdeel ho gaya hai!' });
   } catch (err) { res.status(500).json({ message: 'Error changing password' }); }
 });
+
 app.post('/api/users/:id/heartbeat', async (req, res) => {
   try {
-    await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(), $inc: { totalMinutesSpent: 0.25 } });
-    res.json({ ok: true });
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { lastActive: new Date(), $inc: { totalMinutesSpent: 0.25 } },
+      { new: true }
+    ).select('isBanned');
+    res.json({ ok: true, isBanned: Boolean(user?.isBanned) });
   } catch (e) { res.json({ ok: false }); }
 });
 
@@ -158,7 +185,6 @@ app.post('/api/users/:id/withdraw', async (req, res) => {
   await user.save();
   res.json({ message: `PKR ${amount} withdrawal initiated!`, walletBalance: user.walletBalance });
 });
-
 app.post('/api/jobs', async (req, res) => {
   const job = await Job.create({
     ...req.body,
@@ -169,6 +195,7 @@ app.post('/api/jobs', async (req, res) => {
 });
 
 app.get('/api/jobs', async (req, res) => {
+  // Auto-clean chat files older than 3 days (72 hours)
   const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
   const cutoffDate = new Date(Date.now() - threeDaysMs);
 
@@ -251,26 +278,6 @@ app.post('/api/jobs/:id/message', async (req, res) => {
   });
   await job.save();
   res.json(job);
-});
-
-app.delete('/api/jobs/:id/messages/:msgId', async (req, res) => {
-  try {
-    const job = await Job.findById(req.params.id);
-    if (!job) return res.status(404).json({ message: 'Order not found' });
-    job.messages = (job.messages || []).filter(m => m._id.toString() !== req.params.msgId);
-    await job.save();
-    res.json(job);
-  } catch (err) { res.status(500).json({ message: 'Failed to delete message' }); }
-});
-
-app.delete('/api/jobs/:id/messages', async (req, res) => {
-  try {
-    const job = await Job.findById(req.params.id);
-    if (!job) return res.status(404).json({ message: 'Order not found' });
-    job.messages = [];
-    await job.save();
-    res.json(job);
-  } catch (err) { res.status(500).json({ message: 'Failed to clear chat' }); }
 });
 
 app.put('/api/jobs/messages/delivered', async (req, res) => {
