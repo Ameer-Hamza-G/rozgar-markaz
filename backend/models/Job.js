@@ -23,6 +23,10 @@ const jobSchema = new mongoose.Schema({
     senderName: String,
     senderRole: String,
     text: String,
+    fileName: { type: String, default: '' },
+    fileData: { type: String, default: '' },
+    fileSizeMB: { type: Number, default: 0 },
+    fileExpiresAt: { type: Date, default: null },
     status: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
     time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
     createdAt: { type: Date, default: Date.now }

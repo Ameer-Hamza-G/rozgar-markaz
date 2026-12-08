@@ -12,7 +12,7 @@ const Transaction = require('./models/Transaction');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '50mb' }));
 
 let isConnected = false;
 const connectDB = async () => {
@@ -27,6 +27,28 @@ const connectDB = async () => {
       name: 'Super Admin', email: 'admin@rozgarmarkaz.com', password: hashedPassword, role: 'admin', walletBalance: 0
     });
   }
+};
+
+// Auto-cleanup chat files older than 3 days
+const cleanupExpiredChatFiles = async () => {
+  try {
+    const now = new Date();
+    const jobsWithExpiredFiles = await Job.find({
+      'messages.fileExpiresAt': { $ne: null, $lte: now },
+      'messages.fileData': { $ne: '' }
+    });
+    for (const job of jobsWithExpiredFiles) {
+      let modified = false;
+      job.messages.forEach(m => {
+        if (m.fileExpiresAt && new Date(m.fileExpiresAt) <= now && m.fileData) {
+          m.fileData = '';
+          m.text = m.text || `[File "${m.fileName}" expired and removed after 3 days]`;
+          modified = true;
+        }
+      });
+      if (modified) await job.save();
+    }
+  } catch (e) {}
 };
 
 app.use(async (req, res, next) => {
@@ -62,7 +84,7 @@ app.post('/api/login', async (req, res) => {
     const { email, password, selectedRole } = req.body;
     const user = await User.findOne({ email: email.toLowerCase().trim() });
     if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: 'Invalid email or password' });
-    if (user.isBanned) return res.status(403).json({ message: 'Account suspended by Admin.' });
+    if (user.isBanned) return res.status(403).json({ message: 'Your account has been suspended by Admin.' });
     if (selectedRole === 'admin' && user.role !== 'admin') return res.status(403).json({ message: 'Admin access denied.' });
     user.lastActive = new Date();
     await user.save();
@@ -101,8 +123,12 @@ app.post('/api/admin/change-password', async (req, res) => {
 
 app.post('/api/users/:id/heartbeat', async (req, res) => {
   try {
-    await User.findByIdAndUpdate(req.params.id, { lastActive: new Date(), $inc: { totalMinutesSpent: 0.25 } });
-    res.json({ ok: true });
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { lastActive: new Date(), $inc: { totalMinutesSpent: 0.25 } },
+      { new: true }
+    ).select('isBanned');
+    res.json({ ok: true, isBanned: Boolean(user?.isBanned) });
   } catch (e) { res.json({ ok: false }); }
 });
 
@@ -160,20 +186,45 @@ app.post('/api/users/:id/withdraw', async (req, res) => {
   res.json({ message: `PKR ${amount} withdrawal initiated!`, walletBalance: user.walletBalance });
 });
 app.post('/api/jobs', async (req, res) => {
-  const job = await Job.create(req.body);
+  const job = await Job.create({
+    ...req.body,
+    deliveryDays: Number(req.body.deliveryDays) || 3,
+    budget: Number(req.body.budget) || 0
+  });
   res.status(201).json(job);
 });
 
 app.get('/api/jobs', async (req, res) => {
+  // Auto-clean chat files older than 3 days (72 hours)
+  const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+  const cutoffDate = new Date(Date.now() - threeDaysMs);
+
   const jobs = await Job.find()
     .populate('clientId', 'name')
     .populate('assignedFreelancer', 'name')
-    .sort({ createdAt: -1 })
-    .lean();
+    .sort({ createdAt: -1 });
 
-  const enrichedJobs = jobs.map(job => {
+  for (const job of jobs) {
+    let modified = false;
+    (job.messages || []).forEach(m => {
+      if (typeof m.text === 'string' && m.text.startsWith('FILE:::')) {
+        const msgTime = m.createdAt ? new Date(m.createdAt) : new Date();
+        if (msgTime < cutoffDate) {
+          const parts = m.text.split(':::');
+          const oldFileName = parts[1] || 'Attachment';
+          const caption = parts.slice(3).join(':::');
+          m.text = `[Expired File: ${oldFileName} — Auto-removed after 3 days]${caption ? `\n${caption}` : ''}`;
+          modified = true;
+        }
+      }
+    });
+    if (modified) await job.save();
+  }
+
+  const plainJobs = jobs.map(j => j.toObject());
+  const enrichedJobs = plainJobs.map(job => {
     const cId = job.clientId?._id?.toString();
-    const clientJobs = jobs.filter(j => j.clientId?._id?.toString() === cId);
+    const clientJobs = plainJobs.filter(j => j.clientId?._id?.toString() === cId);
     const clientStats = {
       completed: clientJobs.filter(j => j.status === 'completed').length,
       open: clientJobs.filter(j => j.status === 'open').length,
@@ -193,6 +244,10 @@ app.delete('/api/jobs/:id/cancel', async (req, res) => {
 
 app.post('/api/jobs/:id/apply', async (req, res) => {
   const job = await Job.findById(req.params.id);
+  if (!job) return res.status(404).json({ message: 'Job not found' });
+  if (job.clientId.toString() === req.body.freelancerId) {
+    return res.status(400).json({ message: 'Aap apni hi post ki hui job par apply nahi kar sakte!' });
+  }
   job.proposals.push(req.body);
   await job.save();
   res.json(job);
@@ -205,7 +260,6 @@ app.post('/api/jobs/:id/hire', async (req, res) => {
   const job = await Job.findByIdAndUpdate(req.params.id, updateData, { new: true });
   res.json(job);
 });
-
 app.post('/api/jobs/:id/message', async (req, res) => {
   const job = await Job.findById(req.params.id);
   const now = new Date();
@@ -333,15 +387,22 @@ app.delete('/api/admin/users/:id', async (req, res) => { await User.findByIdAndD
 app.delete('/api/admin/jobs/:id', async (req, res) => { await Job.findByIdAndDelete(req.params.id); res.json({ message: 'Order deleted' }); });
 
 app.post('/api/ai/generate', async (req, res) => {
-  const { prompt, type, title } = req.body;
+  const { prompt, type, title, category, budget } = req.body;
   try {
     const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
-    const result = await model.generateContent(prompt);
-    return res.json({ text: result.response.text() });
+    const detailedPrompt = type === 'job'
+      ? `Write a detailed, realistic 5 to 6 sentence professional freelancing project description for "${title}"${category ? ` in the ${category} category` : ''}${budget ? ` with a budget of PKR ${budget}` : ''}. Clearly describe the project scope, required technical skills, key deliverables, quality expectations, and timeline without using markdown headings or bullet points.`
+      : `Write a detailed, persuasive 5 to 6 sentence freelancing cover letter proposal for the project "${title}"${category ? ` (${category})` : ''}. Explain relevant hands-on experience, a step-by-step approach to completing this specific project accurately, commitment to clean work, and timely delivery without using markdown headings or bullet points.`;
+
+    const result = await model.generateContent(detailedPrompt || prompt);
+    const text = result.response.text().trim();
+    if (text) return res.json({ text });
+    throw new Error('Empty AI response');
   } catch (err) {
+    const topic = title || 'this project';
     const fallbackText = type === 'job'
-      ? `We are seeking an experienced professional for "${title || 'this project'}". Strong domain skills, clean code, and timely delivery are required.`
-      : `Hello! I have carefully reviewed "${title || 'your project'}" and can deliver top-quality results on time with full revisions.`;
+      ? `We are looking for a dedicated and experienced specialist to complete "${topic}" with high attention to detail and professional standards. The selected freelancer will be responsible for planning, developing, and testing all required features according to our specifications. Strong problem-solving skills, clean structure, and regular progress updates throughout the project lifecycle are essential. You will also ensure smooth performance, responsiveness, and thorough quality checks before final submission. Please review the budget and delivery timeline carefully and share your relevant experience in your proposal.`
+      : `Hello! I have carefully reviewed your requirements for "${topic}" and would love the opportunity to deliver an outstanding solution tailored to your exact needs. With strong hands-on experience in similar projects, I will start by breaking down your goals into clear milestones and keeping you updated at every stage. My focus is always on building clean, reliable, and user-friendly results that meet modern quality standards. I am fully comfortable with your timeline and will provide prompt revisions until you are 100% satisfied with the final delivery. Let's connect in the order room to discuss the finer details and get started right away!`;
     return res.json({ text: fallbackText });
   }
 });
