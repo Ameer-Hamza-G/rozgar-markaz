@@ -347,178 +347,284 @@
 
 
 
-import React, { useState } from 'react';
-import { Search, Star, Clock, Sparkles, CheckCircle2, ShoppingBag, User } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+  PlusCircle, Sparkles, Briefcase, Users, Trash2, CheckCircle2,
+  Clock, Send, UserPlus, MessageSquare, DollarSign, Award
+} from 'lucide-react';
 
-export default function Marketplace({ user, gigs = [], onOrderGig, setViewProfileUser }) {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCat, setSelectedCat] = useState('All');
-  const [activeGig, setActiveGig] = useState(null);
-  const [requirements, setRequirements] = useState('');
+export default function Marketplace({
+  user, categories = [], newJob, setNewJob, createJob,
+  handleAIHelper, aiLoading, jobs = [], talentList = [],
+  inviteFreelancer, hireFreelancer, cancelJobClient,
+  setActiveOrderJob, setActiveTab, setPaymentModalJob,
+  unreadProposalsCount = 0, onMarkProposalsSeen,
+  externalView, onNavigateSubView
+}) {
+  const [view, setView] = useState('post');
+  const [inviteModalTalent, setInviteModalTalent] = useState(null);
+  const [selectedInviteJobId, setSelectedInviteJobId] = useState('');
 
-  const categories = ['All', 'Dev & IT', 'AI & Automation', 'Design & Creative', 'Marketing', 'Data & Analytics', 'Writing & Content'];
-
-  const filteredGigs = gigs.filter(gig => {
-    const matchCat = selectedCat === 'All' || gig.category === selectedCat;
-    const matchSearch = !searchTerm ||
-      (gig.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (gig.description || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (gig.sellerId?.name || '').toLowerCase().includes(searchTerm.toLowerCase());
-    return matchCat && matchSearch;
-  });
-
-  const handlePlaceOrder = (e) => {
-    e.preventDefault();
-    if (!activeGig) return;
-    if (onOrderGig) {
-      onOrderGig(activeGig, requirements);
+  useEffect(() => {
+    if (!externalView || externalView === 'default') {
+      setView('post');
+    } else if (['post', 'myjobs', 'talent'].includes(externalView)) {
+      setView(externalView);
     }
-    setActiveGig(null);
-    setRequirements('');
+  }, [externalView]);
+
+  const changeSubView = (nextView) => {
+    setView(nextView);
+    if (onNavigateSubView) onNavigateSubView(nextView);
+    if (nextView === 'myjobs' && onMarkProposalsSeen) onMarkProposalsSeen();
+  };
+
+  const myOpenJobs = jobs.filter(j => (j.clientId?._id === user._id || j.clientId === user._id) && j.status === 'open');
+  const myActiveContracts = jobs.filter(j => (j.clientId?._id === user._id || j.clientId === user._id) && j.status !== 'open');
+  const freelancers = talentList.filter(t => t._id !== user._id && t.role !== 'admin');
+
+  const handleSendInvite = (e) => {
+    e.preventDefault();
+    const jobObj = myOpenJobs.find(j => j._id === selectedInviteJobId);
+    if (!jobObj || !inviteModalTalent) return;
+    inviteFreelancer(inviteModalTalent._id, jobObj);
+    setInviteModalTalent(null);
+    setSelectedInviteJobId('');
   };
 
   return (
     <div className="space-y-6">
-      <div className="bg-slate-950 text-white rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" /> Fixed-Price Talent Catalog
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-black mt-1">Browse Ready-to-Order Services</h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">Hire verified specialists with clear pricing and fast delivery timelines.</p>
+      <div className="bg-white p-3.5 rounded-2xl border shadow-sm flex flex-wrap justify-between items-center gap-3">
+        <div className="flex gap-2 flex-wrap">
+          <button onClick={() => changeSubView('post')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'post' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>
+            <PlusCircle className="w-4 h-4" /> Post a New Job
+          </button>
+          <button onClick={() => changeSubView('myjobs')}
+            className={`relative px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'myjobs' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'}`}>
+            <Briefcase className="w-4 h-4" /> My Jobs & Proposals ({myOpenJobs.length})
+            {unreadProposalsCount > 0 && (
+              <span className="bg-red-600 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
+                {unreadProposalsCount}
+              </span>
+            )}
+          </button>
+          <button onClick={() => changeSubView('talent')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'talent' ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-700'}`}>
+            <Users className="w-4 h-4" /> Browse & Invite Talent ({freelancers.length})
+          </button>
         </div>
 
-        <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search gigs, skills, or freelancers..."
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400"
-          />
+        <div className="text-xs font-bold text-slate-600 bg-slate-50 px-3.5 py-2 rounded-xl border">
+          Active Contracts: <span className="text-emerald-700 font-black">{myActiveContracts.length}</span>
         </div>
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-2">
-        {categories.map(cat => (
-          <button
-            key={cat}
-            onClick={() => setSelectedCat(cat)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
-              selectedCat === cat ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white border text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
-      </div>
+      {view === 'post' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 bg-white rounded-3xl border shadow-sm p-6 sm:p-8 space-y-5">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Client Workspace</span>
+              <h1 className="text-2xl font-black text-slate-900 mt-1">Post a Project & Hire Top Talent</h1>
+              <p className="text-xs text-gray-500 mt-1">Describe your requirements and receive competitive bids within minutes.</p>
+            </div>
 
-      {filteredGigs.length === 0 ? (
-        <div className="bg-white p-12 rounded-2xl border text-center space-y-2">
-          <p className="font-bold text-slate-700 text-sm">Is category ya search ke mutabiq koi service nahi mili.</p>
-          <button
-            onClick={() => { setSelectedCat('All'); setSearchTerm(''); }}
-            className="text-xs font-bold text-emerald-600 underline"
-          >
-            Reset Search & Filters
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredGigs.map(gig => {
-            const isOwnGig = gig.sellerId?._id === user?._id || gig.sellerId === user?._id;
-            return (
-              <div key={gig._id} className="bg-white rounded-2xl border shadow-sm p-5 flex flex-col justify-between hover:border-emerald-500 transition">
+            <form onSubmit={createJob} className="space-y-4">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Project Title</label>
+                <input type="text" required placeholder="e.g. Build a React E-Commerce Website"
+                  value={newJob.title} onChange={e => setNewJob({ ...newJob, title: e.target.value })}
+                  className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <div className="flex justify-between items-center gap-2 mb-3">
-                    <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full">
-                      {gig.category || 'Service'}
-                    </span>
-                    <span className="text-xs text-gray-500 flex items-center gap-1 font-semibold">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" /> {gig.deliveryDays || 3} Days
-                    </span>
-                  </div>
-
-                  <h3 className="font-bold text-base text-slate-900 line-clamp-2">{gig.title}</h3>
-                  <p className="text-xs text-gray-600 mt-2 line-clamp-3">{gig.description}</p>
-
-                  <div
-                    onClick={() => setViewProfileUser && gig.sellerId && setViewProfileUser(gig.sellerId)}
-                    className="mt-4 pt-3 border-t flex items-center justify-between cursor-pointer group"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs font-black">
-                        {(gig.sellerId?.name || 'F')[0].toUpperCase()}
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-slate-800 group-hover:text-emerald-700">
-                          {gig.sellerId?.name || 'Freelancer'}
-                        </p>
-                        <p className="text-[10px] text-gray-400">{gig.sellerId?.title || 'Verified Specialist'}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 text-xs font-bold text-amber-500">
-                      <Star className="w-3.5 h-3.5 fill-amber-400" /> {gig.rating || '5.0'}
-                    </div>
-                  </div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">Category</label>
+                  <select value={newJob.category} onChange={e => setNewJob({ ...newJob, category: e.target.value })}
+                    className="w-full p-3 border rounded-xl text-xs bg-slate-50">
+                    {categories.filter(c => c !== 'All').map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
                 </div>
-
-                <div className="mt-4 pt-3 border-t flex justify-between items-center">
-                  <div>
-                    <p className="text-[10px] uppercase font-bold text-gray-400">Starting At</p>
-                    <p className="text-base font-black text-slate-900">PKR {Number(gig.price || 0).toLocaleString()}</p>
-                  </div>
-                  {isOwnGig ? (
-                    <span className="bg-slate-100 text-slate-500 px-3.5 py-2 rounded-xl text-xs font-bold">Your Service</span>
-                  ) : (
-                    <button
-                      onClick={() => setActiveGig(gig)}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <ShoppingBag className="w-3.5 h-3.5" /> Order Now
-                    </button>
-                  )}
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">Budget (PKR)</label>
+                  <input type="number" required min="500" placeholder="e.g. 15000"
+                    value={newJob.budget} onChange={e => setNewJob({ ...newJob, budget: e.target.value })}
+                    className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">Delivery Time (Days)</label>
+                  <input type="number" required min="1" max="90"
+                    value={newJob.deliveryDays} onChange={e => setNewJob({ ...newJob, deliveryDays: e.target.value })}
+                    className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
                 </div>
               </div>
-            );
-          })}
+
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-bold text-slate-700">Detailed Project Description</label>
+                  <button type="button" onClick={() => handleAIHelper('job')} disabled={aiLoading}
+                    className="text-[11px] font-bold bg-purple-100 text-purple-800 px-3 py-1 rounded-lg flex items-center gap-1 hover:bg-purple-200">
+                    <Sparkles className="w-3.5 h-3.5" /> {aiLoading ? 'Writing...' : 'Auto-Write with AI'}
+                  </button>
+                </div>
+                <textarea required rows={4} placeholder="Explain deliverables, tech stack, and goals..."
+                  value={newJob.description} onChange={e => setNewJob({ ...newJob, description: e.target.value })}
+                  className="w-full p-3 border rounded-xl text-xs bg-slate-50" />
+              </div>
+
+              <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-2xl text-xs font-black">
+                Publish Job Now
+              </button>
+            </form>
+          </div>
+
+          <div className="space-y-4">
+            <div className="bg-slate-950 text-white p-6 rounded-3xl space-y-3">
+              <h3 className="font-black text-base text-emerald-400">Your Hiring Summary</h3>
+              <div className="grid grid-cols-2 gap-3 text-center pt-2">
+                <div className="bg-white/10 p-3 rounded-2xl">
+                  <p className="text-2xl font-black">{myOpenJobs.length}</p>
+                  <p className="text-[10px] text-slate-300 uppercase font-bold">Open Jobs</p>
+                </div>
+                <div className="bg-white/10 p-3 rounded-2xl">
+                  <p className="text-2xl font-black text-amber-400">
+                    {myOpenJobs.reduce((acc, j) => acc + (j.proposals?.length || 0), 0)}
+                  </p>
+                  <p className="text-[10px] text-slate-300 uppercase font-bold">Total Proposals</p>
+                </div>
+              </div>
+              <button onClick={() => changeSubView('myjobs')}
+                className="w-full bg-white text-slate-900 py-2.5 rounded-xl text-xs font-black mt-2">
+                Review Received Proposals
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {activeGig && (
+      {view === 'myjobs' && (
+        <div className="space-y-6">
+          <h2 className="text-xl font-black text-slate-900">My Open Jobs & Received Proposals ({myOpenJobs.length})</h2>
+          {myOpenJobs.length === 0 ? (
+            <div className="bg-white p-12 rounded-2xl border text-center space-y-3">
+              <p className="text-sm font-bold text-gray-500">Abhi aap ki koi open job maujood nahi hai.</p>
+              <button onClick={() => changeSubView('post')} className="bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold">
+                Post Your First Job
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {myOpenJobs.map(job => (
+                <div key={job._id} className="bg-white rounded-2xl border shadow-sm p-6 space-y-4">
+                  <div className="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full">{job.category}</span>
+                        <span className="text-xs text-gray-400 flex items-center gap-1"><Clock className="w-3 h-3" /> {job.deliveryDays} Days</span>
+                      </div>
+                      <h3 className="text-lg font-black text-slate-900 mt-1">{job.title}</h3>
+                      <p className="text-xs text-gray-600 mt-1">{job.description}</p>
+                    </div>
+                    <div className="text-right space-y-2">
+                      <p className="text-lg font-black text-slate-900">PKR {Number(job.budget).toLocaleString()}</p>
+                      <button onClick={() => cancelJobClient(job._id)}
+                        className="text-xs font-bold text-red-600 bg-red-50 px-3 py-1.5 rounded-lg flex items-center gap-1 ml-auto">
+                        <Trash2 className="w-3.5 h-3.5" /> Cancel Job
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-black uppercase text-slate-600">
+                      Proposals Received ({(job.proposals || []).length})
+                    </h4>
+                    {(job.proposals || []).length === 0 ? (
+                      <p className="text-xs text-gray-400 bg-slate-50 p-3 rounded-xl">No proposals yet. You can also invite freelancers directly!</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {job.proposals.map((prop, idx) => (
+                          <div key={idx} className="border rounded-xl p-4 bg-slate-50 flex flex-col justify-between space-y-3">
+                            <div>
+                              <div className="flex justify-between items-center">
+                                <p className="font-bold text-sm text-slate-900">{prop.freelancerName}</p>
+                                <span className="text-xs font-black text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                                  Bid: PKR {Number(prop.bidAmount).toLocaleString()}
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-600 mt-2">{prop.coverLetter}</p>
+                            </div>
+                            <button onClick={() => hireFreelancer(job._id, prop.freelancerId?._id || prop.freelancerId, prop.bidAmount)}
+                              className="w-full bg-slate-900 hover:bg-emerald-600 text-white py-2 rounded-xl text-xs font-bold transition">
+                              Hire Freelancer & Start Contract
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {view === 'talent' && (
+        <div className="space-y-5">
+          <h2 className="text-xl font-black text-slate-900">Available Freelancers & Specialists ({freelancers.length})</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {freelancers.map(dev => (
+              <div key={dev._id} className="bg-white rounded-2xl border shadow-sm p-5 flex flex-col justify-between space-y-4">
+                <div>
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black">
+                      {dev.name?.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">{dev.name}</h3>
+                      <p className="text-[11px] text-gray-500">{dev.tagline || 'Verified Freelancer'}</p>
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-600 mt-3 line-clamp-2">{dev.bio || 'Ready to deliver quality projects.'}</p>
+                  <div className="flex flex-wrap gap-1.5 mt-3">
+                    {(dev.skills || ['Web Dev', 'UI/UX']).slice(0, 4).map((s, i) => (
+                      <span key={i} className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded">{s}</span>
+                    ))}
+                  </div>
+                </div>
+                <button onClick={() => {
+                  if (myOpenJobs.length === 0) { alert('Pehle kam az kam ek open job post karein!'); changeSubView('post'); return; }
+                  setInviteModalTalent(dev);
+                  setSelectedInviteJobId(myOpenJobs[0]._id);
+                }}
+                  className="w-full bg-purple-600 hover:bg-purple-700 text-white py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5">
+                  <UserPlus className="w-3.5 h-3.5" /> Invite to Job
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {inviteModalTalent && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl">
-            <h2 className="text-lg font-black text-slate-900">Order Service: {activeGig.title}</h2>
-            <p className="text-xs text-gray-600">
-              Seller: <b>{activeGig.sellerId?.name}</b> • Price: <b>PKR {Number(activeGig.price).toLocaleString()}</b> • Delivery: <b>{activeGig.deliveryDays || 3} Days</b>
-            </p>
-            <form onSubmit={handlePlaceOrder} className="space-y-3">
+            <h3 className="text-lg font-black text-slate-900">Invite {inviteModalTalent.name}</h3>
+            <form onSubmit={handleSendInvite} className="space-y-3">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Project Requirements & Instructions</label>
-                <textarea
-                  required
-                  rows={4}
-                  placeholder="Apne project ki tafseelat aur requirements likhein..."
-                  value={requirements}
-                  onChange={e => setRequirements(e.target.value)}
-                  className="w-full p-3 border rounded-xl text-xs"
-                />
+                <label className="text-xs font-bold text-slate-700 block mb-1">Select Your Open Job</label>
+                <select value={selectedInviteJobId} onChange={e => setSelectedInviteJobId(e.target.value)}
+                  className="w-full p-2.5 border rounded-xl text-xs bg-slate-50">
+                  {myOpenJobs.map(j => (
+                    <option key={j._id} value={j._id}>{j.title} (PKR {j.budget})</option>
+                  ))}
+                </select>
               </div>
               <div className="flex gap-2 justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveGig(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white flex items-center gap-1.5"
-                >
-                  <CheckCircle2 className="w-4 h-4" /> Confirm & Place Order
-                </button>
+                <button type="button" onClick={() => setInviteModalTalent(null)} className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100">Cancel</button>
+                <button type="submit" className="px-5 py-2 rounded-xl text-xs font-bold bg-purple-600 text-white">Send Invitation</button>
               </div>
             </form>
           </div>
@@ -527,3 +633,4 @@ export default function Marketplace({ user, gigs = [], onOrderGig, setViewProfil
     </div>
   );
 }
+
