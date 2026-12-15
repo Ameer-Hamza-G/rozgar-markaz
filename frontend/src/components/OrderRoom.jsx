@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { 
   Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck, 
-  Paperclip, X, Video, Trash2, MoreVertical 
+  Paperclip, X, Video, Trash2, MoreVertical, PhoneOff, PhoneCall 
 } from 'lucide-react';
 
 const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
@@ -19,6 +19,8 @@ export default function OrderRoom({
   const [liveBannerVisible, setLiveBannerVisible] = useState(false);
   const [unreadSnapshotCount, setUnreadSnapshotCount] = useState(0);
   const [msgMenu, setMsgMenu] = useState(null);
+  const [inCallRoom, setInCallRoom] = useState(null);
+  const [declinedCallRoom, setDeclinedCallRoom] = useState('');
 
   const prevMsgCountRef = useRef(0);
   const chatContainerRef = useRef(null);
@@ -29,6 +31,14 @@ export default function OrderRoom({
     j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
   );
 
+  // Detect any incoming call across user's active contracts
+  const incomingCallJob = myContracts.find(
+    j => j.activeCall?.isActive &&
+         j.activeCall?.callerId !== user._id &&
+         j.activeCall?.roomName !== declinedCallRoom &&
+         inCallRoom?.roomName !== j.activeCall?.roomName
+  );
+
   const isFromMe = (m) => (m.senderId ? m.senderId === user._id : m.senderName === user.name);
   const isVisibleToMe = (m) => !(m.deletedFor || []).includes(user._id);
 
@@ -37,7 +47,6 @@ export default function OrderRoom({
     const seen = seenMsgsByJob[job._id] || 0;
     return Math.max(0, incoming.length - seen);
   };
-
   const handleSelectOrder = (job) => {
     lastScrolledJobIdRef.current = null;
     firstUnreadRef.current = null;
@@ -96,14 +105,50 @@ export default function OrderRoom({
       container.scrollTop = container.scrollHeight;
     }
   }, [activeOrderJob?._id, activeOrderJob?.messages?.length]);
-
-  const startVideoMeeting = async () => {
+  const startInAppVideoCall = async () => {
     if (!activeOrderJob) return;
-    const roomSlug = `RozgarMarkaz-Order-${activeOrderJob._id.slice(-8)}-${Date.now().toString().slice(-4)}`;
-    const meetingUrl = `https://meet.jit.si/{roomSlug}`;
-    window.open(meetingUrl, '_blank', 'noopener,noreferrer');
-    await sendMessage(null, `VIDEOCALL:::${meetingUrl}`);
-    if (showToast) showToast('Video Meeting started & link shared in chat!');
+    const roomName = `RozgarMarkazCall_${activeOrderJob._id.slice(-8)}_${Date.now().toString().slice(-5)}`;
+    setInCallRoom({ jobId: activeOrderJob._id, roomName, title: activeOrderJob.title });
+    try {
+      await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/call/start`, {
+        callerId: user._id,
+        callerName: user.name,
+        roomName
+      });
+      await sendMessage(null, `📞 ${user.name} started a live video call.`);
+      if (refreshJobs) refreshJobs();
+    } catch (e) {
+      if (showToast) showToast('Could not ring other user', 'error');
+    }
+  };
+
+  const acceptIncomingCall = (job) => {
+    setActiveOrderJob(job);
+    setInCallRoom({
+      jobId: job._id,
+      roomName: job.activeCall.roomName,
+      title: job.title
+    });
+  };
+
+  const declineIncomingCall = async (job) => {
+    setDeclinedCallRoom(job.activeCall.roomName);
+    try {
+      await axios.post(`${API_URL}/jobs/${job._id}/call/end`);
+      if (refreshJobs) refreshJobs();
+    } catch (e) {}
+  };
+
+  const endInAppVideoCall = async () => {
+    const currentJobId = inCallRoom?.jobId || activeOrderJob?._id;
+    setInCallRoom(null);
+    if (currentJobId) {
+      try {
+        await axios.post(`${API_URL}/jobs/${currentJobId}/call/end`);
+        if (refreshJobs) refreshJobs();
+      } catch (e) {}
+    }
+    if (showToast) showToast('Video Call Ended');
   };
 
   const handleDeleteMessage = async (msgId, mode) => {
@@ -130,7 +175,6 @@ export default function OrderRoom({
       }
     }, 'Clear Chat', true);
   };
-
   const formatMessageTime = (msg) => {
     if (msg.createdAt) {
       const d = new Date(msg.createdAt);
@@ -199,7 +243,7 @@ export default function OrderRoom({
         });
         if (refreshJobs) refreshJobs();
       } catch (err) {
-        if (showToast) showToast('File send karne mein masla aaya! File size chota rakhein.', 'error');
+        if (showToast) showToast('File send karne mein masla aaya!', 'error');
       } finally {
         setSendingAttachment(false);
       }
@@ -229,7 +273,6 @@ export default function OrderRoom({
     };
     reader.readAsDataURL(file);
   };
-
   const hasUploadedFile = activeOrderJob?.deliveryLink?.includes('|||');
   const [uploadedFileName, uploadedFileData] = hasUploadedFile
     ? activeOrderJob.deliveryLink.split('|||')
@@ -249,20 +292,6 @@ export default function OrderRoom({
     const rawText = m.text || '';
     if (m.isDeletedForEveryone) {
       return <span className="italic opacity-75 text-xs">🚫 This message was deleted</span>;
-    }
-    if (typeof rawText === 'string' && rawText.startsWith('VIDEOCALL:::')) {
-      const url = rawText.replace('VIDEOCALL:::', '');
-      return (
-        <div className="space-y-2">
-          <p className="text-xs font-bold flex items-center gap-1.5"><Video className="w-4 h-4" /> Instant Video Meeting Room</p>
-          <a href={url} target="_blank" rel="noreferrer"
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition ${
-              mine ? 'bg-white text-emerald-800 hover:bg-emerald-50' : 'bg-emerald-600 text-white hover:bg-emerald-700'
-            }`}>
-            <Video className="w-3.5 h-3.5" /> Join Video Call Now
-          </a>
-        </div>
-      );
     }
     if (typeof rawText === 'string' && rawText.startsWith('FILE:::')) {
       const parts = rawText.split(':::');
@@ -287,196 +316,246 @@ export default function OrderRoom({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <div className="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
-        <h2 className="font-black text-lg">Messages & Orders</h2>
-        {myContracts.length === 0 && <p className="text-xs text-gray-400">No active orders yet.</p>}
-        {myContracts.map(job => {
-          const unreadCount = activeOrderJob?._id === job._id ? 0 : getUnreadCountForJob(job);
-          return (
-            <div key={job._id} onClick={() => handleSelectOrder(job)}
-              className={`relative p-4 rounded-xl border cursor-pointer transition ${activeOrderJob?._id === job._id ? 'border-emerald-600 bg-emerald-50/50' : 'hover:bg-slate-50'}`}>
-              <div className="flex justify-between items-start gap-2">
-                <h3 className="font-bold text-sm">{job.title}</h3>
-                <div className="flex items-center gap-1.5">
-                  {unreadCount > 0 && (
-                    <span className="bg-red-600 text-white text-[10px] font-black min-w-[20px] h-[20px] px-1.5 rounded-full flex items-center justify-center">
-                      {unreadCount}
-                    </span>
-                  )}
-                  <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-900 text-white">{job.status}</span>
-                </div>
-              </div>
-              <p className="text-xs text-gray-500 mt-1">Agreed Budget: PKR {job.budget}</p>
+    <div className="space-y-4">
+      {/* WHATSAPP-STYLE INCOMING VIDEO CALL RINGING MODAL */}
+      {incomingCallJob && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-900 border border-emerald-500/40 text-white rounded-3xl p-7 max-w-sm w-full text-center space-y-5 shadow-2xl">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center mx-auto animate-bounce">
+              <Video className="w-8 h-8 text-emerald-400" />
             </div>
-          );
-        })}
-      </div>
-      <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
-        {!activeOrderJob ? (
-          <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat, Video Call & File Sharing.</div>
-        ) : (
-          <div className="space-y-5">
-            <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-3">
-              <div>
-                <h2 className="text-xl font-black">{activeOrderJob.title}</h2>
-                <p className="text-xs text-gray-500">Client: {activeOrderJob.clientId?.name} • Freelancer: {activeOrderJob.assignedFreelancer?.name}</p>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <button type="button" onClick={startVideoMeeting}
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
-                  <Video className="w-4 h-4" /> Video Call
-                </button>
-                <button type="button" onClick={handleClearChat} title="Clear Chat History"
-                  className="bg-red-50 hover:bg-red-600 text-red-600 hover:text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition">
-                  <Trash2 className="w-3.5 h-3.5" /> Clear Chat
-                </button>
-                <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold uppercase">
-                  {activeOrderJob.status}
-                </span>
-              </div>
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Incoming In-App Video Call</span>
+              <h3 className="text-xl font-black mt-1">{incomingCallJob.activeCall.callerName}</h3>
+              <p className="text-xs text-slate-400 mt-1">Order: {incomingCallJob.title}</p>
             </div>
-
-            {liveBannerVisible && (
-              <div className="bg-emerald-600 text-white text-center py-1.5 rounded-xl text-xs font-bold animate-pulse">
-                ↓ New Message Received ↓
-              </div>
-            )}
-
-            <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-80 overflow-y-auto space-y-3 border scroll-smooth">
-              {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-32">Start chatting, start a Video Call, or right-click any message to delete...</p>}
-              {activeMsgs.map((m, i) => {
-                const isFirstUnread = i === firstUnreadMsgIndex;
-                const mine = isFromMe(m);
-                const currentDate = getDateLabel(m);
-                const prevDate = i > 0 ? getDateLabel(activeMsgs[i - 1]) : null;
-                const showDateStrip = i === 0 || currentDate !== prevDate;
-                const menuOpen = msgMenu === (m._id || i);
-
-                return (
-                  <React.Fragment key={m._id || i}>
-                    {showDateStrip && (
-                      <div className="w-full flex justify-center my-2">
-                        <span className="bg-slate-200/90 text-slate-700 text-[10px] font-bold px-3 py-1 rounded-full">{currentDate}</span>
-                      </div>
-                    )}
-                    <div ref={isFirstUnread ? firstUnreadRef : null}
-                      onContextMenu={(e) => { if (m._id) { e.preventDefault(); e.stopPropagation(); setMsgMenu(m._id); } }}
-                      className={`relative flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                      {isFirstUnread && (
-                        <div className="w-full text-center my-2">
-                          <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">New Unread Messages ↓</span>
-                        </div>
-                      )}
-                      <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
-                      <div className={`group relative px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
-                        {m._id && (
-                          <button type="button" onClick={(e) => { e.stopPropagation(); setMsgMenu(menuOpen ? null : m._id); }}
-                            className={`opacity-60 hover:opacity-100 absolute top-1.5 ${mine ? '-left-6 text-slate-500' : '-right-6 text-slate-500'} p-1`}>
-                            <MoreVertical className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {renderMessageContent(m, mine)}
-                        <span className={`block text-[9px] text-right mt-1 ${mine ? 'text-emerald-100' : 'text-gray-400'}`}>
-                          {formatMessageTime(m)}
-                          {mine && renderTicks(m.status)}
-                        </span>
-                        {menuOpen && (
-                          <div onClick={e => e.stopPropagation()}
-                            className={`absolute z-30 top-7 ${mine ? 'right-0' : 'left-0'} bg-white text-slate-800 border shadow-xl rounded-xl py-1.5 w-44 text-xs font-bold`}>
-                            <button type="button" onClick={() => handleDeleteMessage(m._id, 'me')}
-                              className="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2 text-slate-700">
-                              <Trash2 className="w-3.5 h-3.5" /> Delete for Me
-                            </button>
-                            {mine && !m.isDeletedForEveryone && (
-                              <button type="button" onClick={() => handleDeleteMessage(m._id, 'everyone')}
-                                className="w-full text-left px-3.5 py-2 hover:bg-red-50 flex items-center gap-2 text-red-600">
-                                <Trash2 className="w-3.5 h-3.5" /> Delete for Everyone
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-            {chatAttachment && (
-              <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs">
-                <span className="font-bold text-emerald-800 flex items-center gap-1.5 truncate">
-                  <FileText className="w-4 h-4 shrink-0" /> Attached: {chatAttachment.name} (Auto-deletes in 3 days)
-                </span>
-                <button type="button" onClick={() => setChatAttachment(null)} className="text-red-600 hover:text-red-800 p-1">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            <form onSubmit={handleChatSubmit} className="flex gap-2 items-center">
-              <label title="Attach File up to 150MB"
-                className="cursor-pointer bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-400 text-slate-700 hover:text-emerald-700 p-3 rounded-xl transition">
-                <Paperclip className="w-4 h-4" />
-                <input type="file" className="hidden" onChange={handleChatFilePick} />
-              </label>
-              <input type="text" placeholder={chatAttachment ? "Add a note with this file..." : "Type a message (Right-click message to delete)..."}
-                className="flex-1 p-3 border rounded-xl text-sm" value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
-              <button disabled={sendingAttachment || (!chatMessage.trim() && !chatAttachment)}
-                className="bg-slate-900 disabled:bg-gray-300 text-white px-5 py-3 rounded-xl font-bold flex items-center gap-1 text-sm">
-                <Send className="w-4 h-4" /> {sendingAttachment ? 'Sending...' : 'Send'}
+            <div className="flex gap-3 pt-2">
+              <button type="button" onClick={() => declineIncomingCall(incomingCallJob)}
+                className="flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-2xl text-xs font-black flex items-center justify-center gap-1.5">
+                <PhoneOff className="w-4 h-4" /> Decline
               </button>
-            </form>
-
-            <div className="border-t pt-4 space-y-3">
-              {user.role === 'freelancer' && activeOrderJob.status === 'in-progress' && (
-                <form onSubmit={(e) => { e.preventDefault(); deliverWork(e, activeOrderJob._id, selectedFile?.name); setSelectedFile(null); }}
-                  className="bg-slate-50 p-4 rounded-2xl border space-y-3">
-                  <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work (File up to 150MB or Link)</p>
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <label className="flex-1 cursor-pointer border-2 border-dashed border-emerald-400 bg-white hover:bg-emerald-50 p-3 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-700">
-                      <Upload className="w-4 h-4" />
-                      {selectedFile ? selectedFile.name : 'Choose Project File (Max 150MB)'}
-                      <input type="file" className="hidden" onChange={handleFileChange} />
-                    </label>
-                    <input type="text" placeholder="Or paste GitHub / Drive URL..." className="flex-1 p-3 border rounded-xl text-xs bg-white"
-                      value={selectedFile ? '' : deliveryUrl} onChange={e => { setSelectedFile(null); setDeliveryUrl(e.target.value); }} />
-                  </div>
-                  <button disabled={!deliveryUrl} className="w-full bg-emerald-600 disabled:bg-gray-300 text-white py-2.5 rounded-xl font-bold text-xs">
-                    Deliver Completed Work Now
-                  </button>
-                </form>
-              )}
-
-              {activeOrderJob.deliveryLink && (
-                <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl flex flex-wrap justify-between items-center gap-3">
-                  <div>
-                    <p className="text-xs font-bold text-blue-800 uppercase flex items-center gap-1"><FileText className="w-4 h-4" /> Delivered Work Attachment</p>
-                    {hasUploadedFile ? (
-                      <a href={uploadedFileData} download={uploadedFileName} className="mt-1.5 inline-flex items-center gap-1.5 bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">
-                        <Download className="w-3.5 h-3.5" /> Download {uploadedFileName}
-                      </a>
-                    ) : (
-                      <a href={uploadedFileData} target="_blank" rel="noreferrer" className="text-sm text-blue-600 underline flex items-center gap-1 mt-1">
-                        {uploadedFileData} <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                  {user.role === 'client' && activeOrderJob.status !== 'completed' && (
-                    <button onClick={() => setPaymentModalJob(activeOrderJob)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
-                      Approve, Pay & Rate (5★)
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {user.role === 'client' && activeOrderJob.status === 'in-progress' && (
-                <button onClick={() => setPaymentModalJob(activeOrderJob)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
-                  Release Payment & Rate Early
-                </button>
-              )}
+              <button type="button" onClick={() => acceptIncomingCall(incomingCallJob)}
+                className="flex-1 bg-emerald-500 hover:bg-emerald-600 text-slate-950 py-3 rounded-2xl text-xs font-black flex items-center justify-center gap-1.5">
+                <PhoneCall className="w-4 h-4" /> Accept Call
+              </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
+
+      {/* EMBEDDED IN-APP LIVE VIDEO CALL WINDOW (NO EXTERNAL TAB) */}
+      {inCallRoom && (
+        <div className="bg-slate-950 rounded-3xl border-2 border-emerald-500/50 overflow-hidden shadow-2xl">
+          <div className="px-5 py-3 bg-slate-900 text-white flex justify-between items-center">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
+              <span className="text-xs font-black">Live In-App Video Call — {inCallRoom.title}</span>
+            </div>
+            <button type="button" onClick={endInAppVideoCall}
+              className="bg-red-600 hover:bg-red-700 text-white px-4 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5">
+              <PhoneOff className="w-3.5 h-3.5" /> End Call
+            </button>
+          </div>
+          <iframe
+            title="RozgarMarkaz Live Video Call"
+            src={`https://jit.si{inCallRoom.roomName}#userInfo.displayName="${encodeURIComponent(user.name)}"&config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.startWithVideoMuted=false`}
+            allow="camera; microphone; fullscreen; display-capture; autoplay"
+            className="w-full h-[420px] border-0"
+          />
+        </div>
+      )}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
+          <h2 className="font-black text-lg">Messages & Orders</h2>
+          {myContracts.length === 0 && <p className="text-xs text-gray-400">No active orders yet.</p>}
+          {myContracts.map(job => {
+            const unreadCount = activeOrderJob?._id === job._id ? 0 : getUnreadCountForJob(job);
+            return (
+              <div key={job._id} onClick={() => handleSelectOrder(job)}
+                className={`relative p-4 rounded-xl border cursor-pointer transition ${activeOrderJob?._id === job._id ? 'border-emerald-600 bg-emerald-50/50' : 'hover:bg-slate-50'}`}>
+                <div className="flex justify-between items-start gap-2">
+                  <h3 className="font-bold text-sm">{job.title}</h3>
+                  <div className="flex items-center gap-1.5">
+                    {unreadCount > 0 && (
+                      <span className="bg-red-600 text-white text-[10px] font-black min-w-[20px] h-[20px] px-1.5 rounded-full flex items-center justify-center">
+                        {unreadCount}
+                      </span>
+                    )}
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-900 text-white">{job.status}</span>
+                  </div>
+                </div>
+                <p className="text-xs text-gray-500 mt-1">Agreed Budget: PKR {job.budget}</p>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
+          {!activeOrderJob ? (
+            <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat, Video Call & File Sharing.</div>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-3">
+                <div>
+                  <h2 className="text-xl font-black">{activeOrderJob.title}</h2>
+                  <p className="text-xs text-gray-500">Client: {activeOrderJob.clientId?.name} • Freelancer: {activeOrderJob.assignedFreelancer?.name}</p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button type="button" onClick={startInAppVideoCall}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
+                    <Video className="w-4 h-4" /> Video Call
+                  </button>
+                  <button type="button" onClick={handleClearChat} title="Clear Chat History"
+                    className="bg-red-50 hover:bg-red-600 text-red-600 hover:text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition">
+                    <Trash2 className="w-3.5 h-3.5" /> Clear Chat
+                  </button>
+                  <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold uppercase">
+                    {activeOrderJob.status}
+                  </span>
+                </div>
+              </div>
+
+              {liveBannerVisible && (
+                <div className="bg-emerald-600 text-white text-center py-1.5 rounded-xl text-xs font-bold animate-pulse">
+                  ↓ New Message Received ↓
+                </div>
+              )}
+
+              <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-80 overflow-y-auto space-y-3 border scroll-smooth">
+                {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-32">Start chatting, tap Video Call, or right-click any message to delete...</p>}
+                {activeMsgs.map((m, i) => {
+                  const isFirstUnread = i === firstUnreadMsgIndex;
+                  const mine = isFromMe(m);
+                  const currentDate = getDateLabel(m);
+                  const prevDate = i > 0 ? getDateLabel(activeMsgs[i - 1]) : null;
+                  const showDateStrip = i === 0 || currentDate !== prevDate;
+                  const menuOpen = msgMenu === (m._id || i);
+
+                  return (
+                    <React.Fragment key={m._id || i}>
+                      {showDateStrip && (
+                        <div className="w-full flex justify-center my-2">
+                          <span className="bg-slate-200/90 text-slate-700 text-[10px] font-bold px-3 py-1 rounded-full">{currentDate}</span>
+                        </div>
+                      )}
+                      <div ref={isFirstUnread ? firstUnreadRef : null}
+                        onContextMenu={(e) => { if (m._id) { e.preventDefault(); e.stopPropagation(); setMsgMenu(m._id); } }}
+                        className={`relative flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                        {isFirstUnread && (
+                          <div className="w-full text-center my-2">
+                            <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">New Unread Messages ↓</span>
+                          </div>
+                        )}
+                        <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
+                        <div className={`group relative px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
+                          {m._id && (
+                            <button type="button" onClick={(e) => { e.stopPropagation(); setMsgMenu(menuOpen ? null : m._id); }}
+                              className={`opacity-60 hover:opacity-100 absolute top-1.5 ${mine ? '-left-6 text-slate-500' : '-right-6 text-slate-500'} p-1`}>
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {renderMessageContent(m, mine)}
+                          <span className={`block text-[9px] text-right mt-1 ${mine ? 'text-emerald-100' : 'text-gray-400'}`}>
+                            {formatMessageTime(m)}
+                            {mine && renderTicks(m.status)}
+                          </span>
+                          {menuOpen && (
+                            <div onClick={e => e.stopPropagation()}
+                              className={`absolute z-30 top-7 ${mine ? 'right-0' : 'left-0'} bg-white text-slate-800 border shadow-xl rounded-xl py-1.5 w-44 text-xs font-bold`}>
+                              <button type="button" onClick={() => handleDeleteMessage(m._id, 'me')}
+                                className="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2 text-slate-700">
+                                <Trash2 className="w-3.5 h-3.5" /> Delete for Me
+                              </button>
+                              {mine && !m.isDeletedForEveryone && (
+                                <button type="button" onClick={() => handleDeleteMessage(m._id, 'everyone')}
+                                  className="w-full text-left px-3.5 py-2 hover:bg-red-50 flex items-center gap-2 text-red-600">
+                                  <Trash2 className="w-3.5 h-3.5" /> Delete for Everyone
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+              {chatAttachment && (
+                <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs">
+                  <span className="font-bold text-emerald-800 flex items-center gap-1.5 truncate">
+                    <FileText className="w-4 h-4 shrink-0" /> Attached: {chatAttachment.name} (Auto-deletes in 3 days)
+                  </span>
+                  <button type="button" onClick={() => setChatAttachment(null)} className="text-red-600 hover:text-red-800 p-1">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleChatSubmit} className="flex gap-2 items-center">
+                <label title="Attach File up to 150MB"
+                  className="cursor-pointer bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-400 text-slate-700 hover:text-emerald-700 p-3 rounded-xl transition">
+                  <Paperclip className="w-4 h-4" />
+                  <input type="file" className="hidden" onChange={handleChatFilePick} />
+                </label>
+                <input type="text" placeholder={chatAttachment ? "Add a note with this file..." : "Type a message (Right-click message to delete)..."}
+                  className="flex-1 p-3 border rounded-xl text-sm" value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
+                <button disabled={sendingAttachment || (!chatMessage.trim() && !chatAttachment)}
+                  className="bg-slate-900 disabled:bg-gray-300 text-white px-5 py-3 rounded-xl font-bold flex items-center gap-1 text-sm">
+                  <Send className="w-4 h-4" /> {sendingAttachment ? 'Sending...' : 'Send'}
+                </button>
+              </form>
+
+              <div className="border-t pt-4 space-y-3">
+                {user.role === 'freelancer' && activeOrderJob.status === 'in-progress' && (
+                  <form onSubmit={(e) => { e.preventDefault(); deliverWork(e, activeOrderJob._id, selectedFile?.name); setSelectedFile(null); }}
+                    className="bg-slate-50 p-4 rounded-2xl border space-y-3">
+                    <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work (File up to 150MB or Link)</p>
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <label className="flex-1 cursor-pointer border-2 border-dashed border-emerald-400 bg-white hover:bg-emerald-50 p-3 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-700">
+                        <Upload className="w-4 h-4" />
+                        {selectedFile ? selectedFile.name : 'Choose Project File (Max 150MB)'}
+                        <input type="file" className="hidden" onChange={handleFileChange} />
+                      </label>
+                      <input type="text" placeholder="Or paste GitHub / Drive URL..." className="flex-1 p-3 border rounded-xl text-xs bg-white"
+                        value={selectedFile ? '' : deliveryUrl} onChange={e => { setSelectedFile(null); setDeliveryUrl(e.target.value); }} />
+                    </div>
+                    <button disabled={!deliveryUrl} className="w-full bg-emerald-600 disabled:bg-gray-300 text-white py-2.5 rounded-xl font-bold text-xs">
+                      Deliver Completed Work Now
+                    </button>
+                  </form>
+                )}
+
+                {activeOrderJob.deliveryLink && (
+                  <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl flex flex-wrap justify-between items-center gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-blue-800 uppercase flex items-center gap-1"><FileText className="w-4 h-4" /> Delivered Work Attachment</p>
+                      {hasUploadedFile ? (
+                        <a href={uploadedFileData} download={uploadedFileName} className="mt-1.5 inline-flex items-center gap-1.5 bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">
+                          <Download className="w-3.5 h-3.5" /> Download {uploadedFileName}
+                        </a>
+                      ) : (
+                        <a href={uploadedFileData} target="_blank" rel="noreferrer" className="text-sm text-blue-600 underline flex items-center gap-1 mt-1">
+                          {uploadedFileData} <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                    {user.role === 'client' && activeOrderJob.status !== 'completed' && (
+                      <button onClick={() => setPaymentModalJob(activeOrderJob)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                        Approve, Pay & Rate (5★)
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {user.role === 'client' && activeOrderJob.status === 'in-progress' && (
+                  <button onClick={() => setPaymentModalJob(activeOrderJob)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                    Release Payment & Rate Early
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

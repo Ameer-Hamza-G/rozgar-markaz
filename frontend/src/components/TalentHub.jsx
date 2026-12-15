@@ -11,6 +11,7 @@ export default function TalentHub({ talentList, user, handleWithdraw, updateProf
   const [hourlyRate, setHourlyRate] = useState(user.hourlyRate || 2500);
   const [category, setCategory] = useState(user.category || 'Dev & IT');
   const [skillsInput, setSkillsInput] = useState((user.skills || []).join(', '));
+  
 
   const onSaveProfile = (e) => {
     e.preventDefault();

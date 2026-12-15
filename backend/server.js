@@ -73,7 +73,6 @@ app.post('/api/login', async (req, res) => {
     res.json({ token, user: activeUser });
   } catch (err) { res.status(500).json({ message: 'Server error' }); }
 });
-
 app.post('/api/forgot-password', async (req, res) => {
   try {
     const { email, newPassword } = req.body;
@@ -98,6 +97,7 @@ app.post('/api/admin/change-password', async (req, res) => {
     res.json({ message: 'Admin password kamyabi se tabdeel ho gaya hai!' });
   } catch (err) { res.status(500).json({ message: 'Error changing password' }); }
 });
+
 app.post('/api/users/:id/heartbeat', async (req, res) => {
   try {
     const user = await User.findByIdAndUpdate(
@@ -126,7 +126,6 @@ app.put('/api/users/:id/profile', async (req, res) => {
   } catch (err) { res.status(400).json({ message: 'Profile update failed' }); }
 });
 
-// Send Invite & Track Client Sent Invites
 app.post('/api/users/:id/invite', async (req, res) => {
   try {
     const { jobId, jobTitle, clientId, clientName, budget } = req.body;
@@ -143,8 +142,6 @@ app.post('/api/users/:id/invite', async (req, res) => {
     res.json({ message: `Invitation sent to ${freelancer.name}!` });
   } catch (err) { res.status(400).json({ message: 'Failed to send invite' }); }
 });
-
-// Get All Invitations Sent by a Specific Client
 app.get('/api/clients/:clientId/invitations', async (req, res) => {
   try {
     const usersWithInvites = await User.find({ 'invitations.clientId': req.params.clientId }).select('name tagline rating invitations');
@@ -171,7 +168,6 @@ app.get('/api/clients/:clientId/invitations', async (req, res) => {
   } catch (err) { res.status(500).json({ message: 'Failed to load sent invitations' }); }
 });
 
-// Cancel Sent Invitation
 app.delete('/api/users/:freelancerId/invitations/:inviteId', async (req, res) => {
   try {
     const freelancer = await User.findById(req.params.freelancerId);
@@ -214,6 +210,7 @@ app.post('/api/users/:id/withdraw', async (req, res) => {
   await user.save();
   res.json({ message: `PKR ${amount} withdrawal initiated!`, walletBalance: user.walletBalance });
 });
+
 app.post('/api/jobs', async (req, res) => {
   const job = await Job.create({
     ...req.body,
@@ -222,7 +219,6 @@ app.post('/api/jobs', async (req, res) => {
   });
   res.status(201).json(job);
 });
-
 app.get('/api/jobs', async (req, res) => {
   const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
   const cutoffDate = new Date(Date.now() - threeDaysMs);
@@ -297,6 +293,29 @@ app.post('/api/jobs/:id/hire', async (req, res) => {
   if (agreedBudget) updateData.budget = Number(agreedBudget);
   const job = await Job.findByIdAndUpdate(req.params.id, updateData, { new: true });
   res.json(job);
+});
+
+app.post('/api/jobs/:id/call/start', async (req, res) => {
+  try {
+    const { callerId, callerName, roomName } = req.body;
+    const job = await Job.findByIdAndUpdate(
+      req.params.id,
+      { activeCall: { isActive: true, roomName, callerId, callerName, startedAt: new Date() } },
+      { new: true }
+    );
+    res.json(job);
+  } catch (err) { res.status(500).json({ message: 'Failed to start call' }); }
+});
+
+app.post('/api/jobs/:id/call/end', async (req, res) => {
+  try {
+    const job = await Job.findByIdAndUpdate(
+      req.params.id,
+      { activeCall: { isActive: false, roomName: '', callerId: '', callerName: '', startedAt: null } },
+      { new: true }
+    );
+    res.json(job);
+  } catch (err) { res.status(500).json({ message: 'Failed to end call' }); }
 });
 app.post('/api/jobs/:id/message', async (req, res) => {
   const job = await Job.findById(req.params.id);
@@ -382,6 +401,7 @@ app.put('/api/jobs/messages/delivered', async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false }); }
 });
+
 app.put('/api/jobs/:id/messages/read', async (req, res) => {
   try {
     const { readerId, readerName } = req.body;
@@ -399,7 +419,6 @@ app.put('/api/jobs/:id/messages/read', async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false }); }
 });
-
 app.post('/api/jobs/:id/deliver', async (req, res) => {
   const { deliveryLink, fileName } = req.body;
   const label = fileName ? `${fileName}|||${deliveryLink}` : deliveryLink;

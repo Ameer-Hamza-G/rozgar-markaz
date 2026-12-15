@@ -16,9 +16,15 @@ export default function AdminDashboard({ adminData, deleteJobAdmin, toggleBanUse
   const totalUsers = Number(adminData.totalUsers) || 1;
   const totalJobs = Number(adminData.totalJobs) || 1;
   const completedOrders = (adminData.transactions || []).length;
+  // const completedOrders = (adminData.transactions || []).length;
+
 
   const usersWithSupport = (adminData.users || []).filter(u => (u.supportMessages || []).length > 0);
+  // const usersWithSupport = (adminData.users || []).filter(u => (u.supportMessages || []).length > 0);
+
   const activeSupportUser = usersWithSupport.find(u => u._id === selectedSupportUserId) || usersWithSupport[0];
+  // const activeSupportUser = usersWithSupport.find(u => u._id === selectedSupportUserId) || usersWithSupport[0];
+
 
   const growthBars = [
     { label: 'Users', value: totalUsers, heightPx: Math.min(150, Math.max(36, totalUsers * 18)), color: 'from-blue-600 to-cyan-400' },

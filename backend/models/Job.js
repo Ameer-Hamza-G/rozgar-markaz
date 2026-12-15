@@ -11,6 +11,13 @@ const jobSchema = new mongoose.Schema({
   assignedFreelancer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   status: { type: String, enum: ['open', 'in-progress', 'delivered', 'completed'], default: 'open' },
   deliveryLink: { type: String, default: '' },
+  activeCall: {
+    isActive: { type: Boolean, default: false },
+    roomName: { type: String, default: '' },
+    callerId: { type: String, default: '' },
+    callerName: { type: String, default: '' },
+    startedAt: { type: Date, default: null }
+  },
   proposals: [{
     freelancerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     freelancerName: String,
