@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import Peer from 'peerjs';
 import { 
   Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck, 
-  Paperclip, X, Video, Trash2, MoreVertical, PhoneOff, PhoneCall 
+  Paperclip, X, Video, VideoOff, Mic, MicOff, Trash2, MoreVertical, PhoneOff, PhoneCall 
 } from 'lucide-react';
 
 const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
@@ -19,8 +20,18 @@ export default function OrderRoom({
   const [liveBannerVisible, setLiveBannerVisible] = useState(false);
   const [unreadSnapshotCount, setUnreadSnapshotCount] = useState(0);
   const [msgMenu, setMsgMenu] = useState(null);
+
+  // WhatsApp-style Direct WebRTC Video Call States
   const [inCallRoom, setInCallRoom] = useState(null);
   const [declinedCallRoom, setDeclinedCallRoom] = useState('');
+  const [micMuted, setMicMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
+  const [callStatusText, setCallStatusText] = useState('Connecting...');
+
+  const localVideoRef = useRef(null);
+  const remoteVideoRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const peerRef = useRef(null);
 
   const prevMsgCountRef = useRef(0);
   const chatContainerRef = useRef(null);
@@ -31,14 +42,12 @@ export default function OrderRoom({
     j => (j.clientId?._id === user._id || j.assignedFreelancer?._id === user._id) && j.status !== 'open'
   );
 
-  // Detect any incoming call across user's active contracts
   const incomingCallJob = myContracts.find(
     j => j.activeCall?.isActive &&
          j.activeCall?.callerId !== user._id &&
          j.activeCall?.roomName !== declinedCallRoom &&
          inCallRoom?.roomName !== j.activeCall?.roomName
   );
-
   const isFromMe = (m) => (m.senderId ? m.senderId === user._id : m.senderName === user.name);
   const isVisibleToMe = (m) => !(m.deletedFor || []).includes(user._id);
 
@@ -47,6 +56,136 @@ export default function OrderRoom({
     const seen = seenMsgsByJob[job._id] || 0;
     return Math.max(0, incoming.length - seen);
   };
+
+  const cleanupMediaAndPeer = () => {
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(t => t.stop());
+      localStreamRef.current = null;
+    }
+    if (peerRef.current) {
+      peerRef.current.destroy();
+      peerRef.current = null;
+    }
+    setMicMuted(false);
+    setCamOff(false);
+  };
+
+  // Auto-end call on this side if the OTHER user cuts/ends the call
+  useEffect(() => {
+    if (!inCallRoom) return;
+    const syncedJob = jobs.find(j => j._id === inCallRoom.jobId);
+    if (syncedJob && syncedJob.activeCall && syncedJob.activeCall.isActive === false) {
+      cleanupMediaAndPeer();
+      setInCallRoom(null);
+      if (showToast) showToast('Call ended by other participant');
+    }
+  }, [jobs, inCallRoom]);
+
+  useEffect(() => {
+    return () => cleanupMediaAndPeer();
+  }, []);
+
+  const setupWebRTCCall = async (roomName, isCaller) => {
+    try {
+      setCallStatusText(isCaller ? 'Ringing...' : 'Connecting camera & mic...');
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      localStreamRef.current = stream;
+      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+
+      const myPeerId = `${roomName}_${isCaller ? 'caller' : 'callee'}`;
+      const targetPeerId = `${roomName}_${isCaller ? 'callee' : 'caller'}`;
+
+      const peer = new Peer(myPeerId);
+      peerRef.current = peer;
+
+      peer.on('open', () => {
+        if (!isCaller) {
+          const call = peer.call(targetPeerId, stream);
+          if (call) {
+            call.on('stream', (remoteStream) => {
+              setCallStatusText('Connected');
+              if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
+            });
+          }
+        }
+      });
+
+      peer.on('call', (incomingCall) => {
+        incomingCall.answer(stream);
+        incomingCall.on('stream', (remoteStream) => {
+          setCallStatusText('Connected');
+          if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
+        });
+      });
+    } catch (err) {
+      setCallStatusText('Camera/Mic permission blocked!');
+      if (showToast) showToast('Please allow Camera & Microphone access in browser!', 'error');
+    }
+  };
+  const startInAppVideoCall = async () => {
+    if (!activeOrderJob) return;
+    const roomName = `rmcall_${activeOrderJob._id.slice(-8)}_${Date.now().toString().slice(-5)}`;
+    setInCallRoom({ jobId: activeOrderJob._id, roomName, title: activeOrderJob.title });
+    try {
+      await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/call/start`, {
+        callerId: user._id,
+        callerName: user.name,
+        roomName
+      });
+      await sendMessage(null, `📞 ${user.name} started a live video call.`);
+      if (refreshJobs) refreshJobs();
+      setTimeout(() => setupWebRTCCall(roomName, true), 150);
+    } catch (e) {
+      cleanupMediaAndPeer();
+      setInCallRoom(null);
+      if (showToast) showToast('Could not start call', 'error');
+    }
+  };
+
+  const acceptIncomingCall = (job) => {
+    setActiveOrderJob(job);
+    const roomName = job.activeCall.roomName;
+    setInCallRoom({ jobId: job._id, roomName, title: job.title });
+    setTimeout(() => setupWebRTCCall(roomName, false), 150);
+  };
+
+  const declineIncomingCall = async (job) => {
+    setDeclinedCallRoom(job.activeCall.roomName);
+    try {
+      await axios.post(`${API_URL}/jobs/${job._id}/call/end`);
+      if (refreshJobs) refreshJobs();
+    } catch (e) {}
+  };
+
+  const endInAppVideoCall = async () => {
+    const currentJobId = inCallRoom?.jobId || activeOrderJob?._id;
+    cleanupMediaAndPeer();
+    setInCallRoom(null);
+    if (currentJobId) {
+      try {
+        await axios.post(`${API_URL}/jobs/${currentJobId}/call/end`);
+        if (refreshJobs) refreshJobs();
+      } catch (e) {}
+    }
+    if (showToast) showToast('Video Call Ended');
+  };
+
+  const toggleMic = () => {
+    if (!localStreamRef.current) return;
+    localStreamRef.current.getAudioTracks().forEach(track => {
+      track.enabled = !track.enabled;
+      setMicMuted(!track.enabled);
+    });
+  };
+
+  const toggleCamera = () => {
+    if (!localStreamRef.current) return;
+    localStreamRef.current.getVideoTracks().forEach(track => {
+      track.enabled = !track.enabled;
+      setCamOff(!track.enabled);
+    });
+  };
+
   const handleSelectOrder = (job) => {
     lastScrolledJobIdRef.current = null;
     firstUnreadRef.current = null;
@@ -65,7 +204,6 @@ export default function OrderRoom({
       onMarkJobMsgsSeen(job._id, incoming.length);
     }
   };
-
   useEffect(() => {
     const closeMenu = () => setMsgMenu(null);
     window.addEventListener('click', closeMenu);
@@ -94,62 +232,14 @@ export default function OrderRoom({
   useEffect(() => {
     const container = chatContainerRef.current;
     if (!container || !activeOrderJob) return;
-
     if (firstUnreadRef.current && lastScrolledJobIdRef.current !== activeOrderJob._id) {
       container.scrollTop = Math.max(0, firstUnreadRef.current.offsetTop - 24);
       lastScrolledJobIdRef.current = activeOrderJob._id;
-    } else if (lastScrolledJobIdRef.current !== activeOrderJob._id) {
-      container.scrollTop = container.scrollHeight;
-      lastScrolledJobIdRef.current = activeOrderJob._id;
     } else {
       container.scrollTop = container.scrollHeight;
+      lastScrolledJobIdRef.current = activeOrderJob._id;
     }
   }, [activeOrderJob?._id, activeOrderJob?.messages?.length]);
-  const startInAppVideoCall = async () => {
-    if (!activeOrderJob) return;
-    const roomName = `RozgarMarkazCall_${activeOrderJob._id.slice(-8)}_${Date.now().toString().slice(-5)}`;
-    setInCallRoom({ jobId: activeOrderJob._id, roomName, title: activeOrderJob.title });
-    try {
-      await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/call/start`, {
-        callerId: user._id,
-        callerName: user.name,
-        roomName
-      });
-      await sendMessage(null, `📞 ${user.name} started a live video call.`);
-      if (refreshJobs) refreshJobs();
-    } catch (e) {
-      if (showToast) showToast('Could not ring other user', 'error');
-    }
-  };
-
-  const acceptIncomingCall = (job) => {
-    setActiveOrderJob(job);
-    setInCallRoom({
-      jobId: job._id,
-      roomName: job.activeCall.roomName,
-      title: job.title
-    });
-  };
-
-  const declineIncomingCall = async (job) => {
-    setDeclinedCallRoom(job.activeCall.roomName);
-    try {
-      await axios.post(`${API_URL}/jobs/${job._id}/call/end`);
-      if (refreshJobs) refreshJobs();
-    } catch (e) {}
-  };
-
-  const endInAppVideoCall = async () => {
-    const currentJobId = inCallRoom?.jobId || activeOrderJob?._id;
-    setInCallRoom(null);
-    if (currentJobId) {
-      try {
-        await axios.post(`${API_URL}/jobs/${currentJobId}/call/end`);
-        if (refreshJobs) refreshJobs();
-      } catch (e) {}
-    }
-    if (showToast) showToast('Video Call Ended');
-  };
 
   const handleDeleteMessage = async (msgId, mode) => {
     setMsgMenu(null);
@@ -165,7 +255,7 @@ export default function OrderRoom({
 
   const handleClearChat = () => {
     if (!activeOrderJob) return;
-    askConfirm('Clear Entire Chat?', 'Yeh chat sirf aap ki screen se clear ho jayegi (doosre user ke paas mehfooz rahegi).', async () => {
+    askConfirm('Clear Entire Chat?', 'Yeh chat sirf aap ki screen se clear ho jayegi.', async () => {
       try {
         await axios.delete(`${API_URL}/jobs/${activeOrderJob._id}/messages?userId=${user._id}`);
         if (refreshJobs) refreshJobs();
@@ -175,6 +265,7 @@ export default function OrderRoom({
       }
     }, 'Clear Chat', true);
   };
+
   const formatMessageTime = (msg) => {
     if (msg.createdAt) {
       const d = new Date(msg.createdAt);
@@ -193,11 +284,10 @@ export default function OrderRoom({
     if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   };
-
   const renderTicks = (status) => {
-    if (status === 'read') return <CheckCheck className="w-4 h-4 text-cyan-300 inline ml-1 font-bold" title="Seen" />;
-    if (status === 'delivered') return <CheckCheck className="w-4 h-4 text-emerald-200/80 inline ml-1" title="Delivered" />;
-    return <Check className="w-3.5 h-3.5 text-emerald-200/70 inline ml-1" title="Sent" />;
+    if (status === 'read') return <CheckCheck className="w-4 h-4 text-cyan-300 inline ml-1 font-bold" />;
+    if (status === 'delivered') return <CheckCheck className="w-4 h-4 text-emerald-200/80 inline ml-1" />;
+    return <Check className="w-3.5 h-3.5 text-emerald-200/70 inline ml-1" />;
   };
 
   const handleChatFilePick = (e) => {
@@ -290,9 +380,7 @@ export default function OrderRoom({
 
   const renderMessageContent = (m, mine) => {
     const rawText = m.text || '';
-    if (m.isDeletedForEveryone) {
-      return <span className="italic opacity-75 text-xs">🚫 This message was deleted</span>;
-    }
+    if (m.isDeletedForEveryone) return <span className="italic opacity-75 text-xs">🚫 This message was deleted</span>;
     if (typeof rawText === 'string' && rawText.startsWith('FILE:::')) {
       const parts = rawText.split(':::');
       const fName = parts[1] || 'Attachment';
@@ -302,7 +390,7 @@ export default function OrderRoom({
         <div className="space-y-2">
           <a href={fData} download={fName}
             className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition ${
-              mine ? 'bg-emerald-700/80 border-emerald-400/40 text-white hover:bg-emerald-800' : 'bg-slate-100 border-slate-200 text-slate-900 hover:bg-slate-200'
+              mine ? 'bg-emerald-700/80 border-emerald-400/40 text-white' : 'bg-slate-100 border-slate-200 text-slate-900'
             }`}>
             <Download className="w-4 h-4 shrink-0" />
             <span className="truncate max-w-[200px]">{fName}</span>
@@ -317,7 +405,6 @@ export default function OrderRoom({
 
   return (
     <div className="space-y-4">
-      {/* WHATSAPP-STYLE INCOMING VIDEO CALL RINGING MODAL */}
       {incomingCallJob && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 border border-emerald-500/40 text-white rounded-3xl p-7 max-w-sm w-full text-center space-y-5 shadow-2xl">
@@ -325,7 +412,7 @@ export default function OrderRoom({
               <Video className="w-8 h-8 text-emerald-400" />
             </div>
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Incoming In-App Video Call</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Incoming Video Call</span>
               <h3 className="text-xl font-black mt-1">{incomingCallJob.activeCall.callerName}</h3>
               <p className="text-xs text-slate-400 mt-1">Order: {incomingCallJob.title}</p>
             </div>
@@ -336,32 +423,39 @@ export default function OrderRoom({
               </button>
               <button type="button" onClick={() => acceptIncomingCall(incomingCallJob)}
                 className="flex-1 bg-emerald-500 hover:bg-emerald-600 text-slate-950 py-3 rounded-2xl text-xs font-black flex items-center justify-center gap-1.5">
-                <PhoneCall className="w-4 h-4" /> Accept Call
+                <PhoneCall className="w-4 h-4" /> Accept
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* EMBEDDED IN-APP LIVE VIDEO CALL WINDOW (NO EXTERNAL TAB) */}
       {inCallRoom && (
         <div className="bg-slate-950 rounded-3xl border-2 border-emerald-500/50 overflow-hidden shadow-2xl">
           <div className="px-5 py-3 bg-slate-900 text-white flex justify-between items-center">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
-              <span className="text-xs font-black">Live In-App Video Call — {inCallRoom.title}</span>
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+              <span className="text-xs font-black">{inCallRoom.title} • {callStatusText}</span>
             </div>
-            <button type="button" onClick={endInAppVideoCall}
-              className="bg-red-600 hover:bg-red-700 text-white px-4 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5">
-              <PhoneOff className="w-3.5 h-3.5" /> End Call
-            </button>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={toggleMic} className={`p-2 rounded-xl text-xs font-bold ${micMuted ? 'bg-red-600 text-white' : 'bg-white/10 text-white'}`}>
+                {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
+              <button type="button" onClick={toggleCamera} className={`p-2 rounded-xl text-xs font-bold ${camOff ? 'bg-red-600 text-white' : 'bg-white/10 text-white'}`}>
+                {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+              </button>
+              <button type="button" onClick={endInAppVideoCall}
+                className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5">
+                <PhoneOff className="w-3.5 h-3.5" /> End Call
+              </button>
+            </div>
           </div>
-          <iframe
-            title="RozgarMarkaz Live Video Call"
-            src={`https://jit.si{inCallRoom.roomName}#userInfo.displayName="${encodeURIComponent(user.name)}"&config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.startWithVideoMuted=false`}
-            allow="camera; microphone; fullscreen; display-capture; autoplay"
-            className="w-full h-[420px] border-0"
-          />
+          <div className="relative bg-black h-[380px] flex items-center justify-center">
+            <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+            <div className="absolute bottom-4 right-4 w-36 h-28 sm:w-44 sm:h-32 rounded-2xl overflow-hidden border-2 border-emerald-400 bg-slate-900 shadow-xl">
+              <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
+            </div>
+          </div>
         </div>
       )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -405,24 +499,20 @@ export default function OrderRoom({
                     className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
                     <Video className="w-4 h-4" /> Video Call
                   </button>
-                  <button type="button" onClick={handleClearChat} title="Clear Chat History"
+                  <button type="button" onClick={handleClearChat}
                     className="bg-red-50 hover:bg-red-600 text-red-600 hover:text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition">
                     <Trash2 className="w-3.5 h-3.5" /> Clear Chat
                   </button>
-                  <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold uppercase">
-                    {activeOrderJob.status}
-                  </span>
+                  <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold uppercase">{activeOrderJob.status}</span>
                 </div>
               </div>
 
               {liveBannerVisible && (
-                <div className="bg-emerald-600 text-white text-center py-1.5 rounded-xl text-xs font-bold animate-pulse">
-                  ↓ New Message Received ↓
-                </div>
+                <div className="bg-emerald-600 text-white text-center py-1.5 rounded-xl text-xs font-bold animate-pulse">↓ New Message Received ↓</div>
               )}
 
               <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-80 overflow-y-auto space-y-3 border scroll-smooth">
-                {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-32">Start chatting, tap Video Call, or right-click any message to delete...</p>}
+                {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-32">Start chatting or tap Video Call...</p>}
                 {activeMsgs.map((m, i) => {
                   const isFirstUnread = i === firstUnreadMsgIndex;
                   const mine = isFromMe(m);
@@ -441,11 +531,6 @@ export default function OrderRoom({
                       <div ref={isFirstUnread ? firstUnreadRef : null}
                         onContextMenu={(e) => { if (m._id) { e.preventDefault(); e.stopPropagation(); setMsgMenu(m._id); } }}
                         className={`relative flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                        {isFirstUnread && (
-                          <div className="w-full text-center my-2">
-                            <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">New Unread Messages ↓</span>
-                          </div>
-                        )}
                         <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
                         <div className={`group relative px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
                           {m._id && (
@@ -483,25 +568,22 @@ export default function OrderRoom({
               {chatAttachment && (
                 <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs">
                   <span className="font-bold text-emerald-800 flex items-center gap-1.5 truncate">
-                    <FileText className="w-4 h-4 shrink-0" /> Attached: {chatAttachment.name} (Auto-deletes in 3 days)
+                    <FileText className="w-4 h-4 shrink-0" /> Attached: {chatAttachment.name}
                   </span>
-                  <button type="button" onClick={() => setChatAttachment(null)} className="text-red-600 hover:text-red-800 p-1">
-                    <X className="w-4 h-4" />
-                  </button>
+                  <button type="button" onClick={() => setChatAttachment(null)} className="text-red-600 p-1"><X className="w-4 h-4" /></button>
                 </div>
               )}
 
               <form onSubmit={handleChatSubmit} className="flex gap-2 items-center">
-                <label title="Attach File up to 150MB"
-                  className="cursor-pointer bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-400 text-slate-700 hover:text-emerald-700 p-3 rounded-xl transition">
+                <label className="cursor-pointer bg-slate-100 hover:bg-emerald-50 border border-slate-200 text-slate-700 p-3 rounded-xl">
                   <Paperclip className="w-4 h-4" />
                   <input type="file" className="hidden" onChange={handleChatFilePick} />
                 </label>
-                <input type="text" placeholder={chatAttachment ? "Add a note with this file..." : "Type a message (Right-click message to delete)..."}
-                  className="flex-1 p-3 border rounded-xl text-sm" value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
+                <input type="text" placeholder="Type a message..." className="flex-1 p-3 border rounded-xl text-sm"
+                  value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
                 <button disabled={sendingAttachment || (!chatMessage.trim() && !chatAttachment)}
                   className="bg-slate-900 disabled:bg-gray-300 text-white px-5 py-3 rounded-xl font-bold flex items-center gap-1 text-sm">
-                  <Send className="w-4 h-4" /> {sendingAttachment ? 'Sending...' : 'Send'}
+                  <Send className="w-4 h-4" /> Send
                 </button>
               </form>
 
@@ -509,9 +591,9 @@ export default function OrderRoom({
                 {user.role === 'freelancer' && activeOrderJob.status === 'in-progress' && (
                   <form onSubmit={(e) => { e.preventDefault(); deliverWork(e, activeOrderJob._id, selectedFile?.name); setSelectedFile(null); }}
                     className="bg-slate-50 p-4 rounded-2xl border space-y-3">
-                    <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work (File up to 150MB or Link)</p>
+                    <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work</p>
                     <div className="flex flex-col sm:flex-row gap-3">
-                      <label className="flex-1 cursor-pointer border-2 border-dashed border-emerald-400 bg-white hover:bg-emerald-50 p-3 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-700">
+                      <label className="flex-1 cursor-pointer border-2 border-dashed border-emerald-400 bg-white p-3 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-700">
                         <Upload className="w-4 h-4" />
                         {selectedFile ? selectedFile.name : 'Choose Project File (Max 150MB)'}
                         <input type="file" className="hidden" onChange={handleFileChange} />
