@@ -18,7 +18,7 @@ export default function Modals({
     <>
       {selectedJob && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl p-6 max-w-md w-full">
+          <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl">
             <h3 className="text-lg font-black mb-1">Submit Smart Proposal</h3>
             <p className="text-xs text-gray-500 mb-4">{selectedJob.title} (Client Budget: <b>PKR {clientBudget}</b>)</p>
             <form onSubmit={submitProposal} className="space-y-4">
@@ -107,3 +107,4 @@ export default function Modals({
     </>
   );
 }
+

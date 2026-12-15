@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Star, Award, ShieldCheck, Wallet, ArrowUpRight, UserCog, Save } from 'lucide-react';
+import { Star, ShieldCheck, Wallet, ArrowUpRight, UserCog, Save, Search } from 'lucide-react';
 
-export default function TalentHub({ talentList, user, handleWithdraw, updateProfile }) {
+export default function TalentHub({ talentList, user, handleWithdraw, updateProfile, initialLoading }) {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [method, setMethod] = useState('JazzCash');
+  const [dirSearch, setDirSearch] = useState('');
 
   const [tagline, setTagline] = useState(user.tagline || 'Full-Stack Developer & AI Specialist');
   const [bio, setBio] = useState(user.bio || '');
@@ -17,9 +18,14 @@ export default function TalentHub({ talentList, user, handleWithdraw, updateProf
     updateProfile({ tagline, bio, hourlyRate, category, skills: skillsArray });
   };
 
+  const filteredDirectory = talentList.filter(p =>
+    p.name.toLowerCase().includes(dirSearch.toLowerCase()) ||
+    (p.tagline || '').toLowerCase().includes(dirSearch.toLowerCase()) ||
+    (p.skills || []).some(s => s.toLowerCase().includes(dirSearch.toLowerCase()))
+  );
+
   return (
     <div className="space-y-8">
-      {/* FREELANCER PROFILE & SKILLS BUILDER */}
       <div className="bg-white p-6 sm:p-8 rounded-3xl border shadow-sm">
         <div className="flex items-center gap-2 mb-4">
           <UserCog className="w-6 h-6 text-emerald-600" />
@@ -69,7 +75,7 @@ export default function TalentHub({ talentList, user, handleWithdraw, updateProf
         </form>
       </div>
 
-      {/* WALLET & PAYOUT SECTION */}
+
       <div className="bg-slate-900 text-white p-8 rounded-3xl shadow-xl grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
         <div>
           <span className="bg-emerald-500/20 text-emerald-300 px-3 py-1 rounded-full text-xs font-bold uppercase">RozgarPay Instant Payouts</span>
@@ -97,35 +103,50 @@ export default function TalentHub({ talentList, user, handleWithdraw, updateProf
         </form>
       </div>
 
-      {/* VERIFIED TALENT DIRECTORY */}
       <div>
-        <h2 className="text-xl font-black text-slate-900 mb-4">Verified Freelancers Directory</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {talentList.map(person => (
-            <div key={person._id} className="bg-white p-6 rounded-2xl border shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black text-lg">
-                  {person.name.charAt(0).toUpperCase()}
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 flex items-center gap-1">{person.name} <ShieldCheck className="w-4 h-4 text-emerald-600" /></h3>
-                  <p className="text-xs text-gray-500">{person.tagline}</p>
-                </div>
-              </div>
-              <p className="text-xs text-gray-600 mt-3 line-clamp-2">{person.bio}</p>
-              <div className="flex items-center gap-3 mt-3 pt-3 border-t text-xs">
-                <span className="flex items-center gap-1 font-bold text-amber-500"><Star className="w-3.5 h-3.5 fill-amber-400" /> {person.rating || '5.0'}</span>
-                <span className="text-gray-400">• Rate: <b>PKR {person.hourlyRate || 2500}</b></span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 mt-3">
-                {(person.skills || []).map((s, idx) => (
-                  <span key={idx} className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px] font-semibold">{s}</span>
-                ))}
-              </div>
-            </div>
-          ))}
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+          <h2 className="text-xl font-black text-slate-900">Verified Freelancers Directory</h2>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
+            <input type="text" placeholder="Search talent or skills..." value={dirSearch}
+              onChange={e => setDirSearch(e.target.value)} className="w-full pl-9 pr-3 py-2 bg-white border rounded-xl text-xs" />
+          </div>
         </div>
+
+        {initialLoading ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {[1, 2, 3].map(n => <div key={n} className="bg-white p-6 rounded-2xl border animate-pulse h-44"></div>)}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredDirectory.map(person => (
+              <div key={person._id} className="bg-white p-6 rounded-2xl border shadow-sm">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black text-lg">
+                    {person.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-900 flex items-center gap-1">{person.name} <ShieldCheck className="w-4 h-4 text-emerald-600" /></h3>
+                    <p className="text-xs text-gray-500">{person.tagline}</p>
+                  </div>
+                </div>
+                <p className="text-xs text-gray-600 mt-3 line-clamp-2">{person.bio}</p>
+                <div className="flex items-center gap-3 mt-3 pt-3 border-t text-xs">
+                  <span className="flex items-center gap-1 font-bold text-amber-500"><Star className="w-3.5 h-3.5 fill-amber-400" /> {person.rating || '5.0'}</span>
+                  <span className="text-gray-400">• Rate: <b>PKR {person.hourlyRate || 2500}</b></span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-3">
+                  {(person.skills || []).map((s, idx) => (
+                    <span key={idx} className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px] font-semibold">{s}</span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Code2, Cpu, Palette, Megaphone, BarChart3, PenTool, 
-  Search, ArrowRight, Clock, Briefcase, CheckCircle2, Send, ShieldAlert, Filter, Sparkles, Bell, Upload 
+  Search, ArrowRight, Clock, Briefcase, CheckCircle2, Send, ShieldAlert, Filter, Sparkles, Bell, Upload, FileCheck 
 } from 'lucide-react';
 
 const UPWORK_CATEGORIES = [
@@ -33,19 +33,41 @@ const UPWORK_CATEGORIES = [
 
 export default function FreelancerHub({
   user, jobs, setSelectedJob, setActiveOrderJob, setActiveTab, deliverWork, deliveryUrl, setDeliveryUrl,
-  sendSupportMessage, unreadInvitesCount = 0, onMarkInvitesSeen
+  sendSupportMessage, unreadInvitesCount = 0, onMarkInvitesSeen, subView, setSubView, showToast, initialLoading
 }) {
-  const [view, setView] = useState('explore');
+  const view = subView && ['explore', 'browse', 'mywork'].includes(subView) ? subView : 'explore';
+  const setView = (v) => setSubView(v);
+
   const [activeCat, setActiveCat] = useState('Dev & IT');
   const [selectedProgram, setSelectedProgram] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [maxDaysFilter, setMaxDaysFilter] = useState('all');
   const [minBudgetFilter, setMinBudgetFilter] = useState('');
+  const [maxBudgetFilter, setMaxBudgetFilter] = useState('');
+  const [sortBy, setSortBy] = useState('newest');
   const [supportText, setSupportText] = useState('');
   const [pickedFile, setPickedFile] = useState(null);
 
   const openJobs = jobs.filter(j => j.status === 'open');
-  const myInvites = user.invitations || [];
+  const myInvites = (user.invitations || []).filter(i => i.status !== 'cancelled');
+
+  // Track all proposals submitted by current freelancer
+  const myAppliedProposals = [];
+  jobs.forEach(j => {
+    (j.proposals || []).forEach(p => {
+      if (p.freelancerId === user._id || p.freelancerId?._id === user._id) {
+        myAppliedProposals.push({
+          jobId: j._id,
+          jobTitle: j.title,
+          clientName: j.clientId?.name,
+          clientBudget: j.budget,
+          myBid: p.bidAmount,
+          jobStatus: j.status,
+          isHired: j.assignedFreelancer?._id === user._id || j.assignedFreelancer === user._id
+        });
+      }
+    });
+  });
 
   const getRealJobCount = (subName) => {
     return openJobs.filter(j => 
@@ -54,23 +76,33 @@ export default function FreelancerHub({
     ).length;
   };
 
-  const filteredOpenJobs = openJobs.filter(job => {
-    const matchProgram = !selectedProgram || job.subCategory === selectedProgram || job.title.toLowerCase().includes(selectedProgram.split(' ')[0].toLowerCase());
-    const matchText = !searchQuery || 
-      job.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      job.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (job.category || '').toLowerCase().includes(searchQuery.toLowerCase());
-    const jobBudgetNum = Number(job.budget) || 0;
-    const jobDaysNum = Number(job.deliveryDays) || 3;
-    const matchBudget = !minBudgetFilter || jobBudgetNum >= Number(minBudgetFilter);
-    const matchDays = maxDaysFilter === 'all' || jobDaysNum <= Number(maxDaysFilter);
-    return matchProgram && matchText && matchBudget && matchDays;
-  });
+  const filteredOpenJobs = openJobs
+    .filter(job => {
+      const matchProgram = !selectedProgram || job.subCategory === selectedProgram || job.title.toLowerCase().includes(selectedProgram.split(' ')[0].toLowerCase());
+      const matchText = !searchQuery || 
+        job.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        job.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (job.category || '').toLowerCase().includes(searchQuery.toLowerCase());
+      const jobBudgetNum = Number(job.budget) || 0;
+      const jobDaysNum = Number(job.deliveryDays) || 3;
+      const matchMinBudget = !minBudgetFilter || jobBudgetNum >= Number(minBudgetFilter);
+      const matchMaxBudget = !maxBudgetFilter || jobBudgetNum <= Number(maxBudgetFilter);
+      const matchDays = maxDaysFilter === 'all' || jobDaysNum <= Number(maxDaysFilter);
+      return matchProgram && matchText && matchMinBudget && matchMaxBudget && matchDays;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'budget_high') return (Number(b.budget) || 0) - (Number(a.budget) || 0);
+      if (sortBy === 'days_fast') return (Number(a.deliveryDays) || 3) - (Number(b.deliveryDays) || 3);
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
 
   const handleFileSelect = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 150 * 1024 * 1024) { alert('File size 150MB se kam rakhein!'); return; }
+    if (file.size > 150 * 1024 * 1024) {
+      if (showToast) showToast('File size 150MB se kam rakhein!', 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setPickedFile({ name: file.name, data: reader.result });
@@ -82,6 +114,7 @@ export default function FreelancerHub({
   const myActiveJobs = jobs.filter(j => j.assignedFreelancer?._id === user._id && (j.status === 'in-progress' || j.status === 'delivered'));
   const myCompletedJobs = jobs.filter(j => j.assignedFreelancer?._id === user._id && j.status === 'completed');
   const currentCatObj = UPWORK_CATEGORIES.find(c => c.id === activeCat) || UPWORK_CATEGORIES[0];
+
   return (
     <div className="space-y-6">
       <div className="bg-white p-3.5 rounded-2xl border shadow-sm flex flex-wrap justify-between items-center gap-3">
@@ -96,7 +129,7 @@ export default function FreelancerHub({
           </button>
           <button onClick={() => { setView('mywork'); if (onMarkInvitesSeen) onMarkInvitesSeen(); }}
             className={`relative px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${view === 'mywork' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700'}`}>
-            My Projects & Invites ({myActiveJobs.length + myInvites.length})
+            My Projects, Bids & Invites ({myActiveJobs.length + myInvites.length + myAppliedProposals.length})
             {unreadInvitesCount > 0 && (
               <span className="bg-red-600 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
                 {unreadInvitesCount}
@@ -182,6 +215,7 @@ export default function FreelancerHub({
           </div>
         </div>
       )}
+
       {view === 'browse' && (
         <div className="space-y-6">
           <div className="bg-white p-4 rounded-2xl border shadow-sm flex flex-wrap gap-3 items-center justify-between">
@@ -189,28 +223,39 @@ export default function FreelancerHub({
               <Filter className="w-4 h-4 text-emerald-600" />
               {selectedProgram ? <span>Program: <b className="text-emerald-700">{selectedProgram}</b></span> : 'All Open Jobs'}
             </div>
-            <div className="flex flex-wrap gap-3 items-center">
-              <input type="number" placeholder="Min Budget (PKR)" value={minBudgetFilter}
-                onChange={e => setMinBudgetFilter(e.target.value)} className="p-2 border rounded-xl text-xs w-36" />
+            <div className="flex flex-wrap gap-2.5 items-center">
+              <input type="number" placeholder="Min PKR" value={minBudgetFilter}
+                onChange={e => setMinBudgetFilter(e.target.value)} className="p-2 border rounded-xl text-xs w-28" />
+              <input type="number" placeholder="Max PKR" value={maxBudgetFilter}
+                onChange={e => setMaxBudgetFilter(e.target.value)} className="p-2 border rounded-xl text-xs w-28" />
               <select value={maxDaysFilter} onChange={e => setMaxDaysFilter(e.target.value)} className="p-2 border rounded-xl text-xs bg-slate-50">
                 <option value="all">Any Delivery Time</option>
                 <option value="3">Up to 3 Days</option>
                 <option value="7">Up to 7 Days</option>
                 <option value="15">Up to 15 Days</option>
               </select>
-              {(searchQuery || selectedProgram || minBudgetFilter || maxDaysFilter !== 'all') && (
-                <button onClick={() => { setSearchQuery(''); setSelectedProgram(''); setMinBudgetFilter(''); setMaxDaysFilter('all'); }}
+              <select value={sortBy} onChange={e => setSortBy(e.target.value)} className="p-2 border rounded-xl text-xs bg-slate-50 font-semibold">
+                <option value="newest">Sort: Newest First</option>
+                <option value="budget_high">Sort: Highest Budget</option>
+                <option value="days_fast">Sort: Fastest Delivery</option>
+              </select>
+              {(searchQuery || selectedProgram || minBudgetFilter || maxBudgetFilter || maxDaysFilter !== 'all') && (
+                <button onClick={() => { setSearchQuery(''); setSelectedProgram(''); setMinBudgetFilter(''); setMaxBudgetFilter(''); setMaxDaysFilter('all'); }}
                   className="text-xs text-red-600 font-bold underline">
-                  Reset Filters ({openJobs.length})
+                  Reset ({openJobs.length})
                 </button>
               )}
             </div>
           </div>
 
-          {filteredOpenJobs.length === 0 ? (
+          {initialLoading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {[1, 2, 3, 4].map(n => <div key={n} className="bg-white p-6 rounded-2xl border animate-pulse h-56"></div>)}
+            </div>
+          ) : filteredOpenJobs.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border text-center space-y-3">
               <p className="text-gray-500 font-bold text-sm">Is filter ke mutabiq abhi koi open job maujood nahi hai.</p>
-              <button onClick={() => { setSearchQuery(''); setSelectedProgram(''); setMinBudgetFilter(''); setMaxDaysFilter('all'); }}
+              <button onClick={() => { setSearchQuery(''); setSelectedProgram(''); setMinBudgetFilter(''); setMaxBudgetFilter(''); setMaxDaysFilter('all'); }}
                 className="bg-slate-900 text-white px-5 py-2 rounded-xl text-xs font-bold">
                 View All Open Jobs ({openJobs.length})
               </button>
@@ -219,6 +264,7 @@ export default function FreelancerHub({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {filteredOpenJobs.map(job => {
                 const isOwnJob = job.clientId?._id === user._id || job.clientId === user._id;
+                const alreadyApplied = (job.proposals || []).some(p => p.freelancerId === user._id || p.freelancerId?._id === user._id);
                 return (
                   <div key={job._id} className="bg-white rounded-2xl border shadow-sm p-6 flex flex-col justify-between hover:border-emerald-500 transition">
                     <div>
@@ -249,6 +295,10 @@ export default function FreelancerHub({
                         <span className="bg-slate-100 text-slate-500 px-4 py-2.5 rounded-xl text-xs font-bold cursor-not-allowed">
                           Cannot Apply (Own Job)
                         </span>
+                      ) : alreadyApplied ? (
+                        <span className="bg-blue-50 text-blue-700 border border-blue-200 px-4 py-2.5 rounded-xl text-xs font-bold">
+                          ✓ Already Applied
+                        </span>
                       ) : (
                         <button onClick={() => setSelectedJob(job)}
                           className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-xs font-bold">
@@ -263,6 +313,7 @@ export default function FreelancerHub({
           )}
         </div>
       )}
+
       {view === 'mywork' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
@@ -289,6 +340,30 @@ export default function FreelancerHub({
                 })}
               </div>
             )}
+
+            {/* APPLIED PROPOSALS STATUS TRACKER */}
+            <div className="bg-white p-6 rounded-2xl border shadow-sm space-y-3">
+              <h2 className="text-lg font-black flex items-center gap-2"><FileCheck className="w-5 h-5 text-purple-600" /> My Submitted Proposals ({myAppliedProposals.length})</h2>
+              {myAppliedProposals.length === 0 ? (
+                <p className="text-xs text-gray-400">Aap ne abhi kisi job par bid submit nahi ki.</p>
+              ) : (
+                <div className="space-y-2">
+                  {myAppliedProposals.map((p, idx) => (
+                    <div key={idx} className="bg-slate-50 p-3.5 rounded-xl border flex flex-wrap justify-between items-center gap-2">
+                      <div>
+                        <p className="font-bold text-sm text-slate-900">{p.jobTitle}</p>
+                        <p className="text-xs text-gray-500">Client: {p.clientName} • Your Bid: <b>PKR {p.myBid}</b></p>
+                      </div>
+                      <span className={`text-[11px] font-black px-3 py-1 rounded-full uppercase ${
+                        p.isHired ? 'bg-emerald-100 text-emerald-700' : p.jobStatus === 'open' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-600'
+                      }`}>
+                        {p.isHired ? '✓ Hired' : p.jobStatus === 'open' ? 'Pending Client Review' : 'Closed'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="bg-white p-6 rounded-2xl border shadow-sm space-y-4">
               <h2 className="text-lg font-black flex items-center gap-2"><Briefcase className="w-5 h-5 text-blue-600" /> Active Hired Projects ({myActiveJobs.length})</h2>
@@ -348,7 +423,7 @@ export default function FreelancerHub({
             <div className="bg-slate-50 p-3 rounded-xl h-48 overflow-y-auto space-y-2 border text-xs">
               {(user.supportMessages || []).length === 0 && <p className="text-gray-400 text-center mt-16">Need help with an order? Message Admin directly.</p>}
               {(user.supportMessages || []).map((m, i) => (
-                <div key={i} className="bg-white p-2.5 rounded-lg border">
+                <div key={i} className={`p-2.5 rounded-lg border ${m.senderRole === 'admin' ? 'bg-emerald-50 border-emerald-200' : 'bg-white'}`}>
                   <p className="font-bold text-[10px] text-emerald-700">{m.sender} • {m.time}</p>
                   <p className="text-slate-800 mt-0.5">{m.text}</p>
                 </div>

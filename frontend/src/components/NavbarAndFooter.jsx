@@ -68,7 +68,6 @@ export function Navbar({ user, activeTab, setActiveTab, switchRoleInstantly, log
           )}
         </button>
       </div>
-
       {mobileOpen && (
         <div className="lg:hidden bg-white border-t px-4 py-4 space-y-2 shadow-lg">
           <div className="flex justify-between items-center bg-slate-50 p-3 rounded-xl mb-2">

@@ -29,28 +29,6 @@ const connectDB = async () => {
   }
 };
 
-// Auto-cleanup chat files older than 3 days
-const cleanupExpiredChatFiles = async () => {
-  try {
-    const now = new Date();
-    const jobsWithExpiredFiles = await Job.find({
-      'messages.fileExpiresAt': { $ne: null, $lte: now },
-      'messages.fileData': { $ne: '' }
-    });
-    for (const job of jobsWithExpiredFiles) {
-      let modified = false;
-      job.messages.forEach(m => {
-        if (m.fileExpiresAt && new Date(m.fileExpiresAt) <= now && m.fileData) {
-          m.fileData = '';
-          m.text = m.text || `[File "${m.fileName}" expired and removed after 3 days]`;
-          modified = true;
-        }
-      });
-      if (modified) await job.save();
-    }
-  } catch (e) {}
-};
-
 app.use(async (req, res, next) => {
   try { await connectDB(); next(); }
   catch (err) { res.status(500).json({ error: 'Database connection failed' }); }
@@ -120,7 +98,6 @@ app.post('/api/admin/change-password', async (req, res) => {
     res.json({ message: 'Admin password kamyabi se tabdeel ho gaya hai!' });
   } catch (err) { res.status(500).json({ message: 'Error changing password' }); }
 });
-
 app.post('/api/users/:id/heartbeat', async (req, res) => {
   try {
     const user = await User.findByIdAndUpdate(
@@ -149,15 +126,62 @@ app.put('/api/users/:id/profile', async (req, res) => {
   } catch (err) { res.status(400).json({ message: 'Profile update failed' }); }
 });
 
+// Send Invite & Track Client Sent Invites
 app.post('/api/users/:id/invite', async (req, res) => {
   try {
-    const { jobId, jobTitle, clientName, budget } = req.body;
+    const { jobId, jobTitle, clientId, clientName, budget } = req.body;
     const freelancer = await User.findById(req.params.id);
     if (!freelancer) return res.status(404).json({ message: 'Freelancer not found' });
-    freelancer.invitations.push({ jobId, jobTitle, clientName, budget });
+    const alreadyInvited = (freelancer.invitations || []).some(
+      inv => inv.jobId?.toString() === jobId && inv.status === 'pending'
+    );
+    if (alreadyInvited) {
+      return res.status(400).json({ message: `${freelancer.name} ko is job ki invite pehle se bheji ja chuki hai!` });
+    }
+    freelancer.invitations.push({ jobId, jobTitle, clientId, clientName, budget, status: 'pending' });
     await freelancer.save();
     res.json({ message: `Invitation sent to ${freelancer.name}!` });
   } catch (err) { res.status(400).json({ message: 'Failed to send invite' }); }
+});
+
+// Get All Invitations Sent by a Specific Client
+app.get('/api/clients/:clientId/invitations', async (req, res) => {
+  try {
+    const usersWithInvites = await User.find({ 'invitations.clientId': req.params.clientId }).select('name tagline rating invitations');
+    const sentList = [];
+    usersWithInvites.forEach(f => {
+      (f.invitations || []).forEach(inv => {
+        if (inv.clientId?.toString() === req.params.clientId) {
+          sentList.push({
+            inviteId: inv._id,
+            freelancerId: f._id,
+            freelancerName: f.name,
+            freelancerTagline: f.tagline,
+            jobId: inv.jobId,
+            jobTitle: inv.jobTitle,
+            budget: inv.budget,
+            status: inv.status || 'pending',
+            createdAt: inv.createdAt
+          });
+        }
+      });
+    });
+    sentList.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    res.json(sentList);
+  } catch (err) { res.status(500).json({ message: 'Failed to load sent invitations' }); }
+});
+
+// Cancel Sent Invitation
+app.delete('/api/users/:freelancerId/invitations/:inviteId', async (req, res) => {
+  try {
+    const freelancer = await User.findById(req.params.freelancerId);
+    if (!freelancer) return res.status(404).json({ message: 'Freelancer not found' });
+    freelancer.invitations = (freelancer.invitations || []).filter(
+      inv => inv._id.toString() !== req.params.inviteId
+    );
+    await freelancer.save();
+    res.json({ message: 'Invitation cancelled & removed!' });
+  } catch (err) { res.status(500).json({ message: 'Failed to cancel invitation' }); }
 });
 
 app.get('/api/users/:id', async (req, res) => {
@@ -167,7 +191,12 @@ app.get('/api/users/:id', async (req, res) => {
 
 app.post('/api/users/:id/support', async (req, res) => {
   const user = await User.findById(req.params.id);
-  user.supportMessages.push(req.body);
+  if (!user) return res.status(404).json({ message: 'User not found' });
+  user.supportMessages.push({
+    sender: req.body.sender,
+    senderRole: req.body.senderRole || 'user',
+    text: req.body.text
+  });
   await user.save();
   res.json(user);
 });
@@ -195,7 +224,6 @@ app.post('/api/jobs', async (req, res) => {
 });
 
 app.get('/api/jobs', async (req, res) => {
-  // Auto-clean chat files older than 3 days (72 hours)
   const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
   const cutoffDate = new Date(Date.now() - threeDaysMs);
 
@@ -248,8 +276,18 @@ app.post('/api/jobs/:id/apply', async (req, res) => {
   if (job.clientId.toString() === req.body.freelancerId) {
     return res.status(400).json({ message: 'Aap apni hi post ki hui job par apply nahi kar sakte!' });
   }
+  const alreadyApplied = (job.proposals || []).some(p => p.freelancerId?.toString() === req.body.freelancerId);
+  if (alreadyApplied) {
+    return res.status(400).json({ message: 'Aap is job par pehle hi proposal bhej chuke hain!' });
+  }
   job.proposals.push(req.body);
   await job.save();
+
+  await User.updateOne(
+    { _id: req.body.freelancerId, 'invitations.jobId': job._id },
+    { $set: { 'invitations.$.status': 'accepted' } }
+  );
+
   res.json(job);
 });
 
@@ -280,6 +318,49 @@ app.post('/api/jobs/:id/message', async (req, res) => {
   res.json(job);
 });
 
+app.delete('/api/jobs/:id/messages/:msgId', async (req, res) => {
+  try {
+    const { userId, mode } = req.query;
+    const job = await Job.findById(req.params.id);
+    if (!job) return res.status(404).json({ message: 'Order not found' });
+
+    const msg = job.messages.id(req.params.msgId);
+    if (!msg) return res.status(404).json({ message: 'Message not found' });
+
+    if (mode === 'everyone') {
+      if (msg.senderId && msg.senderId !== userId) {
+        return res.status(403).json({ message: 'Sirf apna bheja hua message sab ke liye delete kar sakte hain!' });
+      }
+      msg.isDeletedForEveryone = true;
+      msg.text = '🚫 This message was deleted';
+      msg.fileData = '';
+      msg.fileName = '';
+    } else {
+      if (!msg.deletedFor.includes(userId)) {
+        msg.deletedFor.push(userId);
+      }
+    }
+    await job.save();
+    res.json({ message: 'Message deleted', job });
+  } catch (err) { res.status(500).json({ message: 'Failed to delete message' }); }
+});
+
+app.delete('/api/jobs/:id/messages', async (req, res) => {
+  try {
+    const { userId } = req.query;
+    const job = await Job.findById(req.params.id);
+    if (!job) return res.status(404).json({ message: 'Order not found' });
+
+    job.messages.forEach(m => {
+      if (!m.deletedFor.includes(userId)) {
+        m.deletedFor.push(userId);
+      }
+    });
+    await job.save();
+    res.json({ message: 'Chat cleared for you!', job });
+  } catch (err) { res.status(500).json({ message: 'Failed to clear chat' }); }
+});
+
 app.put('/api/jobs/messages/delivered', async (req, res) => {
   try {
     const { userId, userName } = req.body;
@@ -301,7 +382,6 @@ app.put('/api/jobs/messages/delivered', async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false }); }
 });
-
 app.put('/api/jobs/:id/messages/read', async (req, res) => {
   try {
     const { readerId, readerName } = req.body;

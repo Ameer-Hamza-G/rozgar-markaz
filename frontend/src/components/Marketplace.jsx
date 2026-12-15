@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   PlusCircle, Briefcase, UserPlus, Sparkles, TrendingDown, AlertTriangle, 
-  XCircle, MessageSquare, CheckCircle, Star, ShieldCheck, Search, Eye 
+  XCircle, MessageSquare, CheckCircle, Star, ShieldCheck, Search, Eye, Clock, Send 
 } from 'lucide-react';
 
 const SUB_PROGRAMS = {
@@ -15,13 +15,18 @@ const SUB_PROGRAMS = {
 
 export default function Marketplace({
   user, categories, newJob, setNewJob, createJob, handleAIHelper, aiLoading,
-  jobs, talentList, inviteFreelancer, hireFreelancer, cancelJobClient, setActiveOrderJob, setActiveTab, setPaymentModalJob,
-  unreadProposalsCount = 0, onMarkProposalsSeen
+  jobs, talentList, inviteFreelancer, sentInvites = [], cancelSentInvite,
+  hireFreelancer, cancelJobClient, setActiveOrderJob, setActiveTab, setPaymentModalJob,
+  unreadProposalsCount = 0, onMarkProposalsSeen, subView, setSubView, showToast, initialLoading
 }) {
-  const [clientView, setClientView] = useState('hub');
+  const clientView = subView && ['hub', 'create', 'myjobs', 'invite'].includes(subView) ? subView : 'hub';
+  const setClientView = (v) => setSubView(v);
+
   const [jobFilter, setJobFilter] = useState('active');
   const [talentSearch, setTalentSearch] = useState('');
   const [talentCatFilter, setTalentCatFilter] = useState('All');
+  const [minRatingFilter, setMinRatingFilter] = useState('0');
+  const [talentSort, setTalentSort] = useState('rating');
   const [selectedJobForInvite, setSelectedJobForInvite] = useState('');
   const [previewFreelancer, setPreviewFreelancer] = useState(null);
 
@@ -31,13 +36,19 @@ export default function Marketplace({
   const openJobsOnly = myJobs.filter(j => j.status === 'open');
   const availableSubs = SUB_PROGRAMS[newJob.category] || SUB_PROGRAMS['Dev & IT'];
 
-  const filteredTalent = talentList.filter(t => 
-    t._id !== user._id &&
-    (talentCatFilter === 'All' || t.category === talentCatFilter) &&
-    (t.name.toLowerCase().includes(talentSearch.toLowerCase()) ||
-     (t.tagline || '').toLowerCase().includes(talentSearch.toLowerCase()) ||
-     (t.skills || []).some(s => s.toLowerCase().includes(talentSearch.toLowerCase())))
-  );
+  const filteredTalent = talentList
+    .filter(t => 
+      t._id !== user._id &&
+      (talentCatFilter === 'All' || t.category === talentCatFilter) &&
+      (Number(t.rating || 5) >= Number(minRatingFilter)) &&
+      (t.name.toLowerCase().includes(talentSearch.toLowerCase()) ||
+       (t.tagline || '').toLowerCase().includes(talentSearch.toLowerCase()) ||
+       (t.skills || []).some(s => s.toLowerCase().includes(talentSearch.toLowerCase())))
+    )
+    .sort((a, b) => {
+      if (talentSort === 'rate_low') return (Number(a.hourlyRate) || 0) - (Number(b.hourlyRate) || 0);
+      return (Number(b.rating) || 5) - (Number(a.rating) || 5);
+    });
 
   const getFreelancerProfile = (fId) => talentList.find(t => t._id === fId);
 
@@ -70,7 +81,7 @@ export default function Marketplace({
         <button onClick={() => setClientView('invite')}
           className={`p-4 rounded-2xl border text-left transition flex items-center gap-3 ${clientView === 'invite' ? 'bg-purple-600 text-white border-purple-600' : 'bg-purple-50/70 hover:bg-purple-100 text-purple-950'}`}>
           <UserPlus className="w-6 h-6 text-purple-600 bg-white rounded-full p-0.5" />
-          <div><p className="font-black text-sm">Invite Freelancer</p><p className="text-[11px] opacity-80">Search Skills & Request</p></div>
+          <div><p className="font-black text-sm">Invites & Talent ({sentInvites.length})</p><p className="text-[11px] opacity-80">Search, Invite & Track</p></div>
         </button>
       </div>
 
@@ -80,7 +91,7 @@ export default function Marketplace({
             <div>
               <span className="text-xs font-bold uppercase text-emerald-400">Client Workspace • Rozgar Markaz</span>
               <h1 className="text-3xl font-black mt-1">Welcome back, {user.name}!</h1>
-              <p className="text-sm text-slate-400 mt-1">Create a new project, review freelancer profiles, or invite top talent directly.</p>
+              <p className="text-sm text-slate-400 mt-1">Create a new project, review freelancer profiles, or track sent invitations.</p>
             </div>
             <div className="flex gap-3 flex-wrap">
               <button onClick={() => setClientView('create')} className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 px-5 py-3 rounded-xl font-black text-xs">
@@ -113,6 +124,7 @@ export default function Marketplace({
           </div>
         </div>
       )}
+
       {clientView === 'create' && (
         <div className="max-w-2xl mx-auto bg-white p-8 rounded-3xl shadow-sm border">
           <h2 className="text-2xl font-black mb-1">Create a New Project</h2>
@@ -174,11 +186,19 @@ export default function Marketplace({
             </button>
           </div>
 
-          {(jobFilter === 'active' ? openAndActiveJobs : completedJobs).length === 0 && (
-            <div className="bg-white p-12 rounded-2xl border text-center text-gray-400 text-sm">
-              No jobs in this section yet.
+          {initialLoading ? (
+            <div className="space-y-3">
+              {[1, 2].map(n => <div key={n} className="bg-white p-6 rounded-2xl border animate-pulse h-36"></div>)}
             </div>
-          )}
+          ) : (jobFilter === 'active' ? openAndActiveJobs : completedJobs).length === 0 ? (
+            <div className="bg-white p-12 rounded-2xl border text-center space-y-3">
+              <Briefcase className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-gray-500 font-bold text-sm">Is section mein abhi koi job maujood nahi hai.</p>
+              <button onClick={() => setClientView('create')} className="bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold">
+                + Post Your First Project
+              </button>
+            </div>
+          ) : null}
 
           {(jobFilter === 'active' ? openAndActiveJobs : completedJobs).map(job => (
             <div key={job._id} className="bg-white p-6 rounded-2xl shadow-sm border space-y-4">
@@ -238,7 +258,7 @@ export default function Marketplace({
                             {fProfile && (
                               <button type="button" onClick={() => setPreviewFreelancer(fProfile)}
                                 className="text-[11px] bg-white border px-2 py-0.5 rounded-lg font-bold text-blue-600 flex items-center gap-1 hover:bg-blue-50">
-                                <Eye className="w-3 h-3" /> Check Profile & Skills ({fProfile.rating || '5.0'}★)
+                                <Eye className="w-3 h-3" /> Check Profile ({fProfile.rating || '5.0'}★)
                               </button>
                             )}
                             <span className="font-black text-sm text-slate-900">Bid: PKR {bid}</span>
@@ -260,24 +280,68 @@ export default function Marketplace({
           ))}
         </div>
       )}
+
       {clientView === 'invite' && (
         <div className="space-y-6">
+          {/* TRACK & CANCEL SENT INVITATIONS */}
+          <div className="bg-purple-50/70 border border-purple-200 p-6 rounded-2xl space-y-3">
+            <h2 className="text-base font-black text-purple-950 flex items-center gap-2">
+              <Send className="w-4 h-4 text-purple-600" /> Your Sent Invitations Status ({sentInvites.length})
+            </h2>
+            {sentInvites.length === 0 ? (
+              <p className="text-xs text-purple-700/70">Aap ne abhi kisi freelancer ko direct invite nahi bheji.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {sentInvites.map(inv => (
+                  <div key={inv.inviteId} className="bg-white p-4 rounded-xl border flex justify-between items-center gap-3">
+                    <div>
+                      <p className="font-bold text-sm text-slate-900">{inv.freelancerName}</p>
+                      <p className="text-xs text-gray-500">Job: <b>{inv.jobTitle}</b> • PKR {inv.budget}</p>
+                      <span className={`inline-flex items-center gap-1 mt-1.5 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                        inv.status === 'accepted' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        <Clock className="w-3 h-3" /> {inv.status === 'accepted' ? 'Proposal Received' : 'Pending Response'}
+                      </span>
+                    </div>
+                    {inv.status === 'pending' && (
+                      <button onClick={() => cancelSentInvite(inv.freelancerId, inv.inviteId)}
+                        className="bg-red-50 hover:bg-red-600 text-red-600 hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition">
+                        Cancel Invite
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* ADVANCED SEARCH & INVITE FILTERS */}
           <div className="bg-white p-6 rounded-2xl border shadow-sm space-y-4">
             <h2 className="text-xl font-black">Search & Invite Top Freelancers</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="relative lg:col-span-2">
                 <Search className="w-4 h-4 absolute left-3 top-3 text-gray-400" />
-                <input type="text" placeholder="Search name or skill (e.g. React, AI)..." value={talentSearch}
+                <input type="text" placeholder="Search name or skill (React, AI)..." value={talentSearch}
                   onChange={e => setTalentSearch(e.target.value)} className="w-full pl-9 pr-3 py-2.5 border rounded-xl text-xs" />
               </div>
               <select value={talentCatFilter} onChange={e => setTalentCatFilter(e.target.value)} className="p-2.5 border rounded-xl text-xs bg-slate-50">
                 {categories.map(c => <option key={c} value={c}>{c === 'All' ? 'All Categories' : c}</option>)}
               </select>
-              <select value={selectedJobForInvite} onChange={e => setSelectedJobForInvite(e.target.value)} className="p-2.5 border rounded-xl text-xs bg-emerald-50 font-bold text-emerald-900">
-                <option value="">-- Select Your Open Job to Invite --</option>
-                {openJobsOnly.map(j => <option key={j._id} value={j._id}>{j.title} (PKR {j.budget})</option>)}
+              <select value={minRatingFilter} onChange={e => setMinRatingFilter(e.target.value)} className="p-2.5 border rounded-xl text-xs bg-slate-50">
+                <option value="0">Any Rating</option>
+                <option value="4.5">4.5★ & Above</option>
+                <option value="4.8">4.8★ & Above</option>
+                <option value="5">5.0★ Top Rated</option>
+              </select>
+              <select value={talentSort} onChange={e => setTalentSort(e.target.value)} className="p-2.5 border rounded-xl text-xs bg-slate-50">
+                <option value="rating">Sort: Highest Rating</option>
+                <option value="rate_low">Sort: Lowest Hourly Rate</option>
               </select>
             </div>
+            <select value={selectedJobForInvite} onChange={e => setSelectedJobForInvite(e.target.value)} className="w-full p-3 border rounded-xl text-xs bg-emerald-50 font-bold text-emerald-900">
+              <option value="">-- Step 1: Select Your Open Job to Send Invitation --</option>
+              {openJobsOnly.map(j => <option key={j._id} value={j._id}>{j.title} (PKR {j.budget})</option>)}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -302,7 +366,7 @@ export default function Marketplace({
                     Full Profile
                   </button>
                   <button onClick={() => {
-                    if (!selectedJobForInvite) { alert('Pehle upar dropdown se apni koi Open Job select karein!'); return; }
+                    if (!selectedJobForInvite) { showToast('Pehle upar dropdown se apni koi Open Job select karein!', 'error'); return; }
                     const jobObj = openJobsOnly.find(j => j._id === selectedJobForInvite);
                     inviteFreelancer(f._id, jobObj);
                   }} className="flex-1 bg-purple-600 hover:bg-purple-700 text-white py-2 rounded-xl text-xs font-bold">
@@ -343,3 +407,4 @@ export default function Marketplace({
     </div>
   );
 }
+

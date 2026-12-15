@@ -19,14 +19,18 @@ const userSchema = new mongoose.Schema({
   invitations: [{
     jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'Job' },
     jobTitle: String,
+    clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     clientName: String,
     budget: Number,
+    status: { type: String, enum: ['pending', 'accepted', 'cancelled'], default: 'pending' },
     createdAt: { type: Date, default: Date.now }
   }],
   supportMessages: [{
     sender: String,
+    senderRole: { type: String, default: 'user' },
     text: String,
-    time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+    time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
+    createdAt: { type: Date, default: Date.now }
   }],
   createdAt: { type: Date, default: Date.now }
 });

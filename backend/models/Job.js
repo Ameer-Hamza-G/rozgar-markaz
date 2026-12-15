@@ -27,6 +27,8 @@ const jobSchema = new mongoose.Schema({
     fileData: { type: String, default: '' },
     fileSizeMB: { type: Number, default: 0 },
     fileExpiresAt: { type: Date, default: null },
+    deletedFor: { type: [String], default: [] },
+    isDeletedForEveryone: { type: Boolean, default: false },
     status: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
     time: { type: String, default: () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
     createdAt: { type: Date, default: Date.now }

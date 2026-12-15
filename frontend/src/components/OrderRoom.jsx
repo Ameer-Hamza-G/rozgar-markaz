@@ -1,20 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck, Paperclip, X } from 'lucide-react';
+import { 
+  Send, ExternalLink, Upload, Download, FileText, Check, CheckCheck, 
+  Paperclip, X, Video, Trash2, MoreVertical 
+} from 'lucide-react';
 
-const API_URL = 'https://vercel.app';
+const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
 
 export default function OrderRoom({ 
   user, jobs, activeOrderJob, setActiveOrderJob, 
   chatMessage, setChatMessage, sendMessage, 
   deliveryUrl, setDeliveryUrl, deliverWork, setPaymentModalJob,
-  seenMsgsByJob = {}, onMarkJobMsgsSeen
+  seenMsgsByJob = {}, onMarkJobMsgsSeen, showToast, askConfirm, refreshJobs
 }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [chatAttachment, setChatAttachment] = useState(null);
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const [liveBannerVisible, setLiveBannerVisible] = useState(false);
   const [unreadSnapshotCount, setUnreadSnapshotCount] = useState(0);
+  const [msgMenu, setMsgMenu] = useState(null);
+
   const prevMsgCountRef = useRef(0);
   const chatContainerRef = useRef(null);
   const firstUnreadRef = useRef(null);
@@ -25,9 +30,10 @@ export default function OrderRoom({
   );
 
   const isFromMe = (m) => (m.senderId ? m.senderId === user._id : m.senderName === user.name);
+  const isVisibleToMe = (m) => !(m.deletedFor || []).includes(user._id);
 
   const getUnreadCountForJob = (job) => {
-    const incoming = (job.messages || []).filter(m => !isFromMe(m));
+    const incoming = (job.messages || []).filter(m => isVisibleToMe(m) && !isFromMe(m));
     const seen = seenMsgsByJob[job._id] || 0;
     return Math.max(0, incoming.length - seen);
   };
@@ -37,13 +43,14 @@ export default function OrderRoom({
     firstUnreadRef.current = null;
     setLiveBannerVisible(false);
     setChatAttachment(null);
+    setMsgMenu(null);
 
-    const incoming = (job.messages || []).filter(m => !isFromMe(m));
+    const incoming = (job.messages || []).filter(m => isVisibleToMe(m) && !isFromMe(m));
     const seenBeforeOpen = seenMsgsByJob[job._id] || 0;
     setUnreadSnapshotCount(seenBeforeOpen);
 
     setActiveOrderJob(job);
-    prevMsgCountRef.current = (job.messages || []).length;
+    prevMsgCountRef.current = (job.messages || []).filter(isVisibleToMe).length;
 
     if (onMarkJobMsgsSeen && incoming.length > seenBeforeOpen) {
       onMarkJobMsgsSeen(job._id, incoming.length);
@@ -51,8 +58,14 @@ export default function OrderRoom({
   };
 
   useEffect(() => {
+    const closeMenu = () => setMsgMenu(null);
+    window.addEventListener('click', closeMenu);
+    return () => window.removeEventListener('click', closeMenu);
+  }, []);
+
+  useEffect(() => {
     if (!activeOrderJob) return;
-    const msgs = activeOrderJob.messages || [];
+    const msgs = (activeOrderJob.messages || []).filter(isVisibleToMe);
     if (msgs.length > prevMsgCountRef.current) {
       const latestMsg = msgs[msgs.length - 1];
       if (latestMsg && !isFromMe(latestMsg)) {
@@ -84,12 +97,44 @@ export default function OrderRoom({
     }
   }, [activeOrderJob?._id, activeOrderJob?.messages?.length]);
 
+  const startVideoMeeting = async () => {
+    if (!activeOrderJob) return;
+    const roomSlug = `RozgarMarkaz-Order-${activeOrderJob._id.slice(-8)}-${Date.now().toString().slice(-4)}`;
+    const meetingUrl = `https://meet.jit.si/{roomSlug}`;
+    window.open(meetingUrl, '_blank', 'noopener,noreferrer');
+    await sendMessage(null, `VIDEOCALL:::${meetingUrl}`);
+    if (showToast) showToast('Video Meeting started & link shared in chat!');
+  };
+
+  const handleDeleteMessage = async (msgId, mode) => {
+    setMsgMenu(null);
+    if (!activeOrderJob || !msgId) return;
+    try {
+      await axios.delete(`${API_URL}/jobs/${activeOrderJob._id}/messages/${msgId}?userId=${user._id}&mode=${mode}`);
+      if (refreshJobs) refreshJobs();
+      if (showToast) showToast(mode === 'everyone' ? 'Message deleted for everyone' : 'Message deleted for you');
+    } catch (err) {
+      if (showToast) showToast(err.response?.data?.message || 'Delete failed', 'error');
+    }
+  };
+
+  const handleClearChat = () => {
+    if (!activeOrderJob) return;
+    askConfirm('Clear Entire Chat?', 'Yeh chat sirf aap ki screen se clear ho jayegi (doosre user ke paas mehfooz rahegi).', async () => {
+      try {
+        await axios.delete(`${API_URL}/jobs/${activeOrderJob._id}/messages?userId=${user._id}`);
+        if (refreshJobs) refreshJobs();
+        if (showToast) showToast('Chat cleared for you!');
+      } catch (err) {
+        if (showToast) showToast('Failed to clear chat', 'error');
+      }
+    }, 'Clear Chat', true);
+  };
+
   const formatMessageTime = (msg) => {
     if (msg.createdAt) {
       const d = new Date(msg.createdAt);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      }
+      if (!isNaN(d.getTime())) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
     return msg.time || '';
   };
@@ -100,18 +145,14 @@ export default function OrderRoom({
     const today = new Date();
     const yesterday = new Date();
     yesterday.setDate(today.getDate() - 1);
-
     if (d.toDateString() === today.toDateString()) return 'Today';
     if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   };
+
   const renderTicks = (status) => {
-    if (status === 'read') {
-      return <CheckCheck className="w-4 h-4 text-cyan-300 inline ml-1 font-bold" title="Seen by receiver" />;
-    }
-    if (status === 'delivered') {
-      return <CheckCheck className="w-4 h-4 text-emerald-200/80 inline ml-1" title="Delivered to receiver" />;
-    }
+    if (status === 'read') return <CheckCheck className="w-4 h-4 text-cyan-300 inline ml-1 font-bold" title="Seen" />;
+    if (status === 'delivered') return <CheckCheck className="w-4 h-4 text-emerald-200/80 inline ml-1" title="Delivered" />;
     return <Check className="w-3.5 h-3.5 text-emerald-200/70 inline ml-1" title="Sent" />;
   };
 
@@ -119,13 +160,11 @@ export default function OrderRoom({
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > 150 * 1024 * 1024) {
-      alert('Chat file size 150MB se kam rakhein!');
+      if (showToast) showToast('Chat file size 150MB se kam rakhein!', 'error');
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      setChatAttachment({ name: file.name, dataUrl: reader.result });
-    };
+    reader.onload = () => setChatAttachment({ name: file.name, dataUrl: reader.result });
     reader.readAsDataURL(file);
     e.target.value = '';
   };
@@ -146,28 +185,21 @@ export default function OrderRoom({
       const now = new Date();
       const packedText = `FILE:::${fileToSend.name}:::${fileToSend.dataUrl}:::${caption}`;
       const tempMsg = {
-        senderId: user._id,
-        senderName: user.name,
-        senderRole: user.role,
-        text: packedText,
-        status: 'sent',
+        senderId: user._id, senderName: user.name, senderRole: user.role,
+        text: packedText, status: 'sent',
         time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         createdAt: now.toISOString()
       };
-
       setActiveOrderJob(prev => prev ? { ...prev, messages: [...(prev.messages || []), tempMsg] } : null);
 
       try {
         await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/message`, {
-          senderId: user._id,
-          senderName: user.name,
-          senderRole: user.role,
-          text: caption,
-          fileName: fileToSend.name,
-          fileData: fileToSend.dataUrl
+          senderId: user._id, senderName: user.name, senderRole: user.role,
+          text: caption, fileName: fileToSend.name, fileData: fileToSend.dataUrl
         });
+        if (refreshJobs) refreshJobs();
       } catch (err) {
-        alert('File send karne mein masla aaya! File size chota rakh kar try karein.');
+        if (showToast) showToast('File send karne mein masla aaya! File size chota rakhein.', 'error');
       } finally {
         setSendingAttachment(false);
       }
@@ -177,7 +209,7 @@ export default function OrderRoom({
     }
 
     if (onMarkJobMsgsSeen) {
-      const incomingCount = (activeOrderJob.messages || []).filter(m => !isFromMe(m)).length;
+      const incomingCount = (activeOrderJob.messages || []).filter(m => isVisibleToMe(m) && !isFromMe(m)).length;
       setUnreadSnapshotCount(incomingCount);
       onMarkJobMsgsSeen(activeOrderJob._id, incomingCount);
     }
@@ -186,7 +218,10 @@ export default function OrderRoom({
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 150 * 1024 * 1024) { alert('File size 150MB se kam rakhein!'); return; }
+    if (file.size > 150 * 1024 * 1024) {
+      if (showToast) showToast('File size 150MB se kam rakhein!', 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setSelectedFile({ name: file.name, dataUrl: reader.result });
@@ -195,18 +230,12 @@ export default function OrderRoom({
     reader.readAsDataURL(file);
   };
 
-  const onDeliverSubmit = (e) => {
-    e.preventDefault();
-    deliverWork(e, activeOrderJob._id, selectedFile?.name);
-    setSelectedFile(null);
-  };
-
   const hasUploadedFile = activeOrderJob?.deliveryLink?.includes('|||');
   const [uploadedFileName, uploadedFileData] = hasUploadedFile
     ? activeOrderJob.deliveryLink.split('|||')
     : [null, activeOrderJob?.deliveryLink];
 
-  const activeMsgs = activeOrderJob?.messages || [];
+  const activeMsgs = (activeOrderJob?.messages || []).filter(isVisibleToMe);
   let incomingCounter = 0;
   const firstUnreadMsgIndex = activeMsgs.findIndex(m => {
     if (!isFromMe(m)) {
@@ -216,7 +245,25 @@ export default function OrderRoom({
     return false;
   });
 
-  const renderMessageContent = (rawText, mine) => {
+  const renderMessageContent = (m, mine) => {
+    const rawText = m.text || '';
+    if (m.isDeletedForEveryone) {
+      return <span className="italic opacity-75 text-xs">🚫 This message was deleted</span>;
+    }
+    if (typeof rawText === 'string' && rawText.startsWith('VIDEOCALL:::')) {
+      const url = rawText.replace('VIDEOCALL:::', '');
+      return (
+        <div className="space-y-2">
+          <p className="text-xs font-bold flex items-center gap-1.5"><Video className="w-4 h-4" /> Instant Video Meeting Room</p>
+          <a href={url} target="_blank" rel="noreferrer"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition ${
+              mine ? 'bg-white text-emerald-800 hover:bg-emerald-50' : 'bg-emerald-600 text-white hover:bg-emerald-700'
+            }`}>
+            <Video className="w-3.5 h-3.5" /> Join Video Call Now
+          </a>
+        </div>
+      );
+    }
     if (typeof rawText === 'string' && rawText.startsWith('FILE:::')) {
       const parts = rawText.split(':::');
       const fName = parts[1] || 'Attachment';
@@ -224,27 +271,21 @@ export default function OrderRoom({
       const caption = parts.slice(3).join(':::');
       return (
         <div className="space-y-2">
-          <a
-            href={fData}
-            download={fName}
+          <a href={fData} download={fName}
             className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition ${
-              mine
-                ? 'bg-emerald-700/80 border-emerald-400/40 text-white hover:bg-emerald-800'
-                : 'bg-slate-100 border-slate-200 text-slate-900 hover:bg-slate-200'
-            }`}
-          >
+              mine ? 'bg-emerald-700/80 border-emerald-400/40 text-white hover:bg-emerald-800' : 'bg-slate-100 border-slate-200 text-slate-900 hover:bg-slate-200'
+            }`}>
             <Download className="w-4 h-4 shrink-0" />
             <span className="truncate max-w-[200px]">{fName}</span>
           </a>
-          <span className={`block text-[9px] ${mine ? 'text-emerald-200' : 'text-gray-400'}`}>
-            Auto-deletes after 3 days
-          </span>
+          <span className={`block text-[9px] ${mine ? 'text-emerald-200' : 'text-gray-400'}`}>Auto-deletes after 3 days</span>
           {caption && <p className="text-sm">{caption}</p>}
         </div>
       );
     }
     return <span>{rawText}</span>;
   };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div className="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
@@ -271,20 +312,29 @@ export default function OrderRoom({
           );
         })}
       </div>
-
       <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border p-6">
         {!activeOrderJob ? (
-          <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat & File Sharing.</div>
+          <div className="text-center py-20 text-gray-400 text-sm">Select an order from the left to open Live Chat, Video Call & File Sharing.</div>
         ) : (
-          <div className="space-y-6">
-            <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-2">
+          <div className="space-y-5">
+            <div className="flex flex-wrap justify-between items-center border-b pb-4 gap-3">
               <div>
                 <h2 className="text-xl font-black">{activeOrderJob.title}</h2>
                 <p className="text-xs text-gray-500">Client: {activeOrderJob.clientId?.name} • Freelancer: {activeOrderJob.assignedFreelancer?.name}</p>
               </div>
-              <span className="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full text-xs font-bold uppercase">
-                {activeOrderJob.status}
-              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button type="button" onClick={startVideoMeeting}
+                  className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
+                  <Video className="w-4 h-4" /> Video Call
+                </button>
+                <button type="button" onClick={handleClearChat} title="Clear Chat History"
+                  className="bg-red-50 hover:bg-red-600 text-red-600 hover:text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition">
+                  <Trash2 className="w-3.5 h-3.5" /> Clear Chat
+                </button>
+                <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold uppercase">
+                  {activeOrderJob.status}
+                </span>
+              </div>
             </div>
 
             {liveBannerVisible && (
@@ -293,40 +343,59 @@ export default function OrderRoom({
               </div>
             )}
 
-            <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-72 overflow-y-auto space-y-3 border scroll-smooth">
-              {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-28">Start chatting or share project files (up to 150MB)...</p>}
+            <div ref={chatContainerRef} className="relative bg-slate-50 rounded-xl p-4 h-80 overflow-y-auto space-y-3 border scroll-smooth">
+              {activeMsgs.length === 0 && <p className="text-xs text-center text-gray-400 mt-32">Start chatting, start a Video Call, or right-click any message to delete...</p>}
               {activeMsgs.map((m, i) => {
                 const isFirstUnread = i === firstUnreadMsgIndex;
                 const mine = isFromMe(m);
                 const currentDate = getDateLabel(m);
                 const prevDate = i > 0 ? getDateLabel(activeMsgs[i - 1]) : null;
                 const showDateStrip = i === 0 || currentDate !== prevDate;
+                const menuOpen = msgMenu === (m._id || i);
 
                 return (
-                  <React.Fragment key={i}>
+                  <React.Fragment key={m._id || i}>
                     {showDateStrip && (
                       <div className="w-full flex justify-center my-2">
-                        <span className="bg-slate-200/90 text-slate-700 text-[10px] font-bold px-3 py-1 rounded-full shadow-xs">
-                          {currentDate}
-                        </span>
+                        <span className="bg-slate-200/90 text-slate-700 text-[10px] font-bold px-3 py-1 rounded-full">{currentDate}</span>
                       </div>
                     )}
                     <div ref={isFirstUnread ? firstUnreadRef : null}
-                      className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                      onContextMenu={(e) => { if (m._id) { e.preventDefault(); e.stopPropagation(); setMsgMenu(m._id); } }}
+                      className={`relative flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                       {isFirstUnread && (
                         <div className="w-full text-center my-2">
-                          <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">
-                            New Unread Messages ↓
-                          </span>
+                          <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-3 py-0.5 rounded-full">New Unread Messages ↓</span>
                         </div>
                       )}
                       <span className="text-[10px] text-gray-400 mb-0.5">{m.senderName} ({m.senderRole})</span>
-                      <div className={`px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
-                        {renderMessageContent(m.text, mine)}
+                      <div className={`group relative px-4 py-2 rounded-2xl text-sm max-w-md ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
+                        {m._id && (
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setMsgMenu(menuOpen ? null : m._id); }}
+                            className={`opacity-60 hover:opacity-100 absolute top-1.5 ${mine ? '-left-6 text-slate-500' : '-right-6 text-slate-500'} p-1`}>
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {renderMessageContent(m, mine)}
                         <span className={`block text-[9px] text-right mt-1 ${mine ? 'text-emerald-100' : 'text-gray-400'}`}>
                           {formatMessageTime(m)}
                           {mine && renderTicks(m.status)}
                         </span>
+                        {menuOpen && (
+                          <div onClick={e => e.stopPropagation()}
+                            className={`absolute z-30 top-7 ${mine ? 'right-0' : 'left-0'} bg-white text-slate-800 border shadow-xl rounded-xl py-1.5 w-44 text-xs font-bold`}>
+                            <button type="button" onClick={() => handleDeleteMessage(m._id, 'me')}
+                              className="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2 text-slate-700">
+                              <Trash2 className="w-3.5 h-3.5" /> Delete for Me
+                            </button>
+                            {mine && !m.isDeletedForEveryone && (
+                              <button type="button" onClick={() => handleDeleteMessage(m._id, 'everyone')}
+                                className="w-full text-left px-3.5 py-2 hover:bg-red-50 flex items-center gap-2 text-red-600">
+                                <Trash2 className="w-3.5 h-3.5" /> Delete for Everyone
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </React.Fragment>
@@ -345,14 +414,13 @@ export default function OrderRoom({
             )}
 
             <form onSubmit={handleChatSubmit} className="flex gap-2 items-center">
-              <label title="Attach File up to 150MB (Auto-removed after 3 days)"
+              <label title="Attach File up to 150MB"
                 className="cursor-pointer bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-400 text-slate-700 hover:text-emerald-700 p-3 rounded-xl transition">
                 <Paperclip className="w-4 h-4" />
                 <input type="file" className="hidden" onChange={handleChatFilePick} />
               </label>
-              <input type="text" placeholder={chatAttachment ? "Add a note with this file (optional)..." : "Type a message or attach a file (max 150MB)..."}
-                className="flex-1 p-3 border rounded-xl text-sm"
-                value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
+              <input type="text" placeholder={chatAttachment ? "Add a note with this file..." : "Type a message (Right-click message to delete)..."}
+                className="flex-1 p-3 border rounded-xl text-sm" value={chatMessage} onChange={e => setChatMessage(e.target.value)} />
               <button disabled={sendingAttachment || (!chatMessage.trim() && !chatAttachment)}
                 className="bg-slate-900 disabled:bg-gray-300 text-white px-5 py-3 rounded-xl font-bold flex items-center gap-1 text-sm">
                 <Send className="w-4 h-4" /> {sendingAttachment ? 'Sending...' : 'Send'}
@@ -361,18 +429,17 @@ export default function OrderRoom({
 
             <div className="border-t pt-4 space-y-3">
               {user.role === 'freelancer' && activeOrderJob.status === 'in-progress' && (
-                <form onSubmit={onDeliverSubmit} className="bg-slate-50 p-4 rounded-2xl border space-y-3">
-                  <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work (Upload File up to 150MB or Paste Link)</p>
+                <form onSubmit={(e) => { e.preventDefault(); deliverWork(e, activeOrderJob._id, selectedFile?.name); setSelectedFile(null); }}
+                  className="bg-slate-50 p-4 rounded-2xl border space-y-3">
+                  <p className="text-xs font-bold text-slate-700 uppercase">Submit Completed Work (File up to 150MB or Link)</p>
                   <div className="flex flex-col sm:flex-row gap-3">
                     <label className="flex-1 cursor-pointer border-2 border-dashed border-emerald-400 bg-white hover:bg-emerald-50 p-3 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-700">
                       <Upload className="w-4 h-4" />
                       {selectedFile ? selectedFile.name : 'Choose Project File (Max 150MB)'}
                       <input type="file" className="hidden" onChange={handleFileChange} />
                     </label>
-                    <input type="text" placeholder="Or paste GitHub / Drive URL..."
-                      className="flex-1 p-3 border rounded-xl text-xs bg-white"
-                      value={selectedFile ? '' : deliveryUrl}
-                      onChange={e => { setSelectedFile(null); setDeliveryUrl(e.target.value); }} />
+                    <input type="text" placeholder="Or paste GitHub / Drive URL..." className="flex-1 p-3 border rounded-xl text-xs bg-white"
+                      value={selectedFile ? '' : deliveryUrl} onChange={e => { setSelectedFile(null); setDeliveryUrl(e.target.value); }} />
                   </div>
                   <button disabled={!deliveryUrl} className="w-full bg-emerald-600 disabled:bg-gray-300 text-white py-2.5 rounded-xl font-bold text-xs">
                     Deliver Completed Work Now
@@ -383,12 +450,9 @@ export default function OrderRoom({
               {activeOrderJob.deliveryLink && (
                 <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl flex flex-wrap justify-between items-center gap-3">
                   <div>
-                    <p className="text-xs font-bold text-blue-800 uppercase flex items-center gap-1">
-                      <FileText className="w-4 h-4" /> Delivered Work Attachment
-                    </p>
+                    <p className="text-xs font-bold text-blue-800 uppercase flex items-center gap-1"><FileText className="w-4 h-4" /> Delivered Work Attachment</p>
                     {hasUploadedFile ? (
-                      <a href={uploadedFileData} download={uploadedFileName}
-                        className="mt-1.5 inline-flex items-center gap-1.5 bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">
+                      <a href={uploadedFileData} download={uploadedFileName} className="mt-1.5 inline-flex items-center gap-1.5 bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">
                         <Download className="w-3.5 h-3.5" /> Download {uploadedFileName}
                       </a>
                     ) : (
@@ -398,8 +462,7 @@ export default function OrderRoom({
                     )}
                   </div>
                   {user.role === 'client' && activeOrderJob.status !== 'completed' && (
-                    <button onClick={() => setPaymentModalJob(activeOrderJob)}
-                      className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                    <button onClick={() => setPaymentModalJob(activeOrderJob)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
                       Approve, Pay & Rate (5★)
                     </button>
                   )}
@@ -407,8 +470,7 @@ export default function OrderRoom({
               )}
 
               {user.role === 'client' && activeOrderJob.status === 'in-progress' && (
-                <button onClick={() => setPaymentModalJob(activeOrderJob)}
-                  className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
+                <button onClick={() => setPaymentModalJob(activeOrderJob)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">
                   Release Payment & Rate Early
                 </button>
               )}
