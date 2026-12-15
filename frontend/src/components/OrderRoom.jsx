@@ -6,7 +6,7 @@ import {
   Paperclip, X, Video, VideoOff, Mic, MicOff, Trash2, MoreVertical, PhoneOff, PhoneCall 
 } from 'lucide-react';
 
-const API_URL = 'https://vercel.app';
+const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
 
 const PEER_CONFIG = {
   config: {
