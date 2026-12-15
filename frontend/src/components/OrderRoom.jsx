@@ -6,7 +6,17 @@ import {
   Paperclip, X, Video, VideoOff, Mic, MicOff, Trash2, MoreVertical, PhoneOff, PhoneCall 
 } from 'lucide-react';
 
-const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
+const API_URL = 'https://vercel.app';
+
+const PEER_CONFIG = {
+  config: {
+    iceServers: [
+      { urls: 'stun:https://google.com' },
+      { urls: 'stun:https://google.com' },
+      { urls: 'stun:https://google.com' }
+    ]
+  }
+};
 
 export default function OrderRoom({ 
   user, jobs, activeOrderJob, setActiveOrderJob, 
@@ -26,12 +36,15 @@ export default function OrderRoom({
   const [declinedCallRoom, setDeclinedCallRoom] = useState('');
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
-  const [callStatusText, setCallStatusText] = useState('Connecting...');
+  const [callStatusText, setCallStatusText] = useState('Calling...');
+  const [isRemoteConnected, setIsRemoteConnected] = useState(false);
 
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
   const localStreamRef = useRef(null);
+  const remoteStreamRef = useRef(null);
   const peerRef = useRef(null);
+  const retryIntervalRef = useRef(null);
 
   const prevMsgCountRef = useRef(0);
   const chatContainerRef = useRef(null);
@@ -58,26 +71,43 @@ export default function OrderRoom({
   };
 
   const cleanupMediaAndPeer = () => {
+    if (retryIntervalRef.current) {
+      clearInterval(retryIntervalRef.current);
+      retryIntervalRef.current = null;
+    }
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach(t => t.stop());
       localStreamRef.current = null;
     }
+    remoteStreamRef.current = null;
     if (peerRef.current) {
       peerRef.current.destroy();
       peerRef.current = null;
     }
     setMicMuted(false);
     setCamOff(false);
+    setIsRemoteConnected(false);
   };
 
-  // Auto-end call on this side if the OTHER user cuts/ends the call
+  // Attach streams reliably whenever call modal renders
+  useEffect(() => {
+    if (!inCallRoom) return;
+    if (localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      remoteVideoRef.current.srcObject = remoteStreamRef.current;
+    }
+  }, [inCallRoom, isRemoteConnected, callStatusText]);
+
+  // Auto-end call on this side if OTHER user cuts/declines
   useEffect(() => {
     if (!inCallRoom) return;
     const syncedJob = jobs.find(j => j._id === inCallRoom.jobId);
     if (syncedJob && syncedJob.activeCall && syncedJob.activeCall.isActive === false) {
       cleanupMediaAndPeer();
       setInCallRoom(null);
-      if (showToast) showToast('Call ended by other participant');
+      if (showToast) showToast('Call ended');
     }
   }, [jobs, inCallRoom]);
 
@@ -85,47 +115,81 @@ export default function OrderRoom({
     return () => cleanupMediaAndPeer();
   }, []);
 
+  const attachRemoteStream = (remoteStream) => {
+    remoteStreamRef.current = remoteStream;
+    setIsRemoteConnected(true);
+    setCallStatusText('Connected');
+    if (retryIntervalRef.current) {
+      clearInterval(retryIntervalRef.current);
+      retryIntervalRef.current = null;
+    }
+    setTimeout(() => {
+      if (remoteVideoRef.current) {
+        remoteVideoRef.current.srcObject = remoteStream;
+        remoteVideoRef.current.play().catch(() => {});
+      }
+    }, 100);
+  };
   const setupWebRTCCall = async (roomName, isCaller) => {
     try {
       setCallStatusText(isCaller ? 'Ringing...' : 'Connecting camera & mic...');
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       localStreamRef.current = stream;
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+        localVideoRef.current.play().catch(() => {});
+      }
 
       const myPeerId = `${roomName}_${isCaller ? 'caller' : 'callee'}`;
       const targetPeerId = `${roomName}_${isCaller ? 'callee' : 'caller'}`;
 
-      const peer = new Peer(myPeerId);
+      const peer = new Peer(myPeerId, PEER_CONFIG);
       peerRef.current = peer;
+
+      const tryCallingPeer = () => {
+        if (!peerRef.current || peerRef.current.destroyed) return;
+        const call = peerRef.current.call(targetPeerId, stream);
+        if (call) {
+          call.on('stream', (remoteStream) => attachRemoteStream(remoteStream));
+        }
+      };
 
       peer.on('open', () => {
         if (!isCaller) {
-          const call = peer.call(targetPeerId, stream);
-          if (call) {
-            call.on('stream', (remoteStream) => {
-              setCallStatusText('Connected');
-              if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
-            });
-          }
+          setCallStatusText('Connecting to caller...');
+          tryCallingPeer();
+          retryIntervalRef.current = setInterval(() => {
+            if (!remoteStreamRef.current) tryCallingPeer();
+          }, 2000);
         }
       });
 
       peer.on('call', (incomingCall) => {
         incomingCall.answer(stream);
-        incomingCall.on('stream', (remoteStream) => {
-          setCallStatusText('Connected');
-          if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
-        });
+        incomingCall.on('stream', (remoteStream) => attachRemoteStream(remoteStream));
       });
     } catch (err) {
-      setCallStatusText('Camera/Mic permission blocked!');
-      if (showToast) showToast('Please allow Camera & Microphone access in browser!', 'error');
+      setCallStatusText('Camera/Mic Permission Blocked!');
+      if (showToast) showToast('Browser mein Camera & Mic permission allow karein!', 'error');
     }
   };
+
   const startInAppVideoCall = async () => {
     if (!activeOrderJob) return;
+    const otherPersonName = activeOrderJob.clientId?._id === user._id
+      ? (activeOrderJob.assignedFreelancer?.name || 'Freelancer')
+      : (activeOrderJob.clientId?.name || 'Client');
+
     const roomName = `rmcall_${activeOrderJob._id.slice(-8)}_${Date.now().toString().slice(-5)}`;
-    setInCallRoom({ jobId: activeOrderJob._id, roomName, title: activeOrderJob.title });
+    setCallStatusText('Calling...');
+    setInCallRoom({
+      jobId: activeOrderJob._id,
+      roomName,
+      title: activeOrderJob.title,
+      otherName: otherPersonName,
+      isCaller: true
+    });
+
     try {
       await axios.post(`${API_URL}/jobs/${activeOrderJob._id}/call/start`, {
         callerId: user._id,
@@ -134,19 +198,25 @@ export default function OrderRoom({
       });
       await sendMessage(null, `📞 ${user.name} started a live video call.`);
       if (refreshJobs) refreshJobs();
-      setTimeout(() => setupWebRTCCall(roomName, true), 150);
+      setupWebRTCCall(roomName, true);
     } catch (e) {
       cleanupMediaAndPeer();
       setInCallRoom(null);
       if (showToast) showToast('Could not start call', 'error');
     }
   };
-
   const acceptIncomingCall = (job) => {
     setActiveOrderJob(job);
     const roomName = job.activeCall.roomName;
-    setInCallRoom({ jobId: job._id, roomName, title: job.title });
-    setTimeout(() => setupWebRTCCall(roomName, false), 150);
+    setCallStatusText('Connecting...');
+    setInCallRoom({
+      jobId: job._id,
+      roomName,
+      title: job.title,
+      otherName: job.activeCall.callerName,
+      isCaller: false
+    });
+    setupWebRTCCall(roomName, false);
   };
 
   const declineIncomingCall = async (job) => {
@@ -284,6 +354,7 @@ export default function OrderRoom({
     if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   };
+
   const renderTicks = (status) => {
     if (status === 'read') return <CheckCheck className="w-4 h-4 text-cyan-300 inline ml-1 font-bold" />;
     if (status === 'delivered') return <CheckCheck className="w-4 h-4 text-emerald-200/80 inline ml-1" />;
@@ -405,8 +476,9 @@ export default function OrderRoom({
 
   return (
     <div className="space-y-4">
+      {/* RECEIVER INCOMING CALL POPUP */}
       {incomingCallJob && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 border border-emerald-500/40 text-white rounded-3xl p-7 max-w-sm w-full text-center space-y-5 shadow-2xl">
             <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center mx-auto animate-bounce">
               <Video className="w-8 h-8 text-emerald-400" />
@@ -430,30 +502,51 @@ export default function OrderRoom({
         </div>
       )}
 
+      {/* CALLER & RECEIVER ACTIVE WHATSAPP CALL MODAL */}
       {inCallRoom && (
-        <div className="bg-slate-950 rounded-3xl border-2 border-emerald-500/50 overflow-hidden shadow-2xl">
-          <div className="px-5 py-3 bg-slate-900 text-white flex justify-between items-center">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-              <span className="text-xs font-black">{inCallRoom.title} • {callStatusText}</span>
+        <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 z-50">
+          <div className="bg-slate-900 rounded-3xl border border-emerald-500/40 max-w-4xl w-full overflow-hidden shadow-2xl flex flex-col">
+            <div className="px-5 py-3.5 bg-slate-950 text-white flex justify-between items-center">
+              <div className="flex items-center gap-2.5">
+                <span className={`w-3 h-3 rounded-full ${isRemoteConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'}`}></span>
+                <div>
+                  <p className="text-sm font-black">{inCallRoom.otherName || inCallRoom.title}</p>
+                  <p className="text-[11px] text-emerald-400 font-bold">{callStatusText}</p>
+                </div>
+              </div>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">{inCallRoom.title}</span>
             </div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={toggleMic} className={`p-2 rounded-xl text-xs font-bold ${micMuted ? 'bg-red-600 text-white' : 'bg-white/10 text-white'}`}>
-                {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+
+            <div className="relative bg-black h-[380px] sm:h-[460px] flex items-center justify-center">
+              <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+              {!isRemoteConnected && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-white bg-slate-950/70 space-y-3">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center animate-pulse">
+                    <Video className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <p className="text-base font-black">{inCallRoom.otherName}</p>
+                  <p className="text-xs text-emerald-400 font-bold animate-pulse">{callStatusText}</p>
+                </div>
+              )}
+
+              <div className="absolute bottom-4 right-4 w-32 h-24 sm:w-44 sm:h-32 rounded-2xl overflow-hidden border-2 border-emerald-400 bg-slate-900 shadow-2xl">
+                <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
+              </div>
+            </div>
+
+            <div className="py-4 bg-slate-950 flex items-center justify-center gap-4">
+              <button type="button" onClick={toggleMic}
+                className={`p-3.5 rounded-full text-xs font-bold transition ${micMuted ? 'bg-red-600 text-white' : 'bg-white/15 hover:bg-white/25 text-white'}`}>
+                {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
               </button>
-              <button type="button" onClick={toggleCamera} className={`p-2 rounded-xl text-xs font-bold ${camOff ? 'bg-red-600 text-white' : 'bg-white/10 text-white'}`}>
-                {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+              <button type="button" onClick={toggleCamera}
+                className={`p-3.5 rounded-full text-xs font-bold transition ${camOff ? 'bg-red-600 text-white' : 'bg-white/15 hover:bg-white/25 text-white'}`}>
+                {camOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
               </button>
               <button type="button" onClick={endInAppVideoCall}
-                className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5">
-                <PhoneOff className="w-3.5 h-3.5" /> End Call
+                className="bg-red-600 hover:bg-red-700 text-white px-6 py-3.5 rounded-full text-xs font-black flex items-center gap-2 shadow-lg">
+                <PhoneOff className="w-5 h-5" /> End Call
               </button>
-            </div>
-          </div>
-          <div className="relative bg-black h-[380px] flex items-center justify-center">
-            <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
-            <div className="absolute bottom-4 right-4 w-36 h-28 sm:w-44 sm:h-32 rounded-2xl overflow-hidden border-2 border-emerald-400 bg-slate-900 shadow-xl">
-              <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
             </div>
           </div>
         </div>
