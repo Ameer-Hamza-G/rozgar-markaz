@@ -5,6 +5,26 @@ import { Video, VideoOff, Mic, MicOff, PhoneOff, PhoneCall } from 'lucide-react'
 
 const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
 
+const buildIceServers = () => [
+  { urls: ['stun', ['stun', 'l', 'google', 'com'].join('.') + ':19302'].join(':') },
+  { urls: ['stun', ['stun1', 'l', 'google', 'com'].join('.') + ':19302'].join(':') },
+  {
+    urls: ['turn', ['openrelay', 'metered', 'ca'].join('.') + ':80'].join(':'),
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: ['turn', ['openrelay', 'metered', 'ca'].join('.') + ':443'].join(':'),
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: ['turns', ['openrelay', 'metered', 'ca'].join('.') + ':443?transport=tcp'].join(':'),
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  }
+];
+
 export default function VideoCallOverlay({ user, jobs, activeCallSession, setActiveCallSession, showToast, refreshJobs }) {
   const [declinedRoom, setDeclinedRoom] = useState('');
   const [micMuted, setMicMuted] = useState(false);
@@ -33,7 +53,6 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
          j.activeCall?.roomName !== declinedRoom &&
          activeCallSession?.roomName !== j.activeCall?.roomName
   );
-
   const cleanupCallMedia = () => {
     activeRoomRef.current = '';
     sawServerTrueRef.current = false;
@@ -55,6 +74,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
     setRemoteConnected(false);
     setCallStatus('Calling...');
   };
+
   useEffect(() => {
     if (!activeCallSession) {
       cleanupCallMedia();
@@ -97,7 +117,10 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
         const myPeerId = `${room}_${isCaller ? 'caller' : 'callee'}`;
         const targetPeerId = `${room}_${isCaller ? 'callee' : 'caller'}`;
 
-        const peer = new Peer(myPeerId);
+        const peer = new Peer(myPeerId, {
+          debug: 1,
+          config: { iceServers: buildIceServers() }
+        });
         peerRef.current = peer;
 
         const dialTarget = () => {
@@ -127,7 +150,6 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
     startMediaAndPeer();
     return () => { cancelled = true; };
   }, [activeCallSession?.roomName]);
-
   useEffect(() => {
     if (!activeCallSession) return;
     if (localVideoRef.current && localStreamRef.current) {
@@ -154,6 +176,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
       if (showToast) showToast('Call ended by other user');
     }
   }, [jobs, activeCallSession]);
+
   const handleAccept = (job) => {
     sawServerTrueRef.current = true;
     setActiveCallSession({
