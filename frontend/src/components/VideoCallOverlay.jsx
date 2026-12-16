@@ -19,6 +19,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
   const peerRef = useRef(null);
   const retryTimerRef = useRef(null);
   const activeRoomRef = useRef('');
+  const sawServerTrueRef = useRef(false);
 
   if (!user || user.isGuest || user.role === 'admin') return null;
 
@@ -35,6 +36,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
 
   const cleanupCallMedia = () => {
     activeRoomRef.current = '';
+    sawServerTrueRef.current = false;
     if (retryTimerRef.current) {
       clearInterval(retryTimerRef.current);
       retryTimerRef.current = null;
@@ -53,8 +55,6 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
     setRemoteConnected(false);
     setCallStatus('Calling...');
   };
-
-  // Initialize PeerJS WebRTC whenever activeCallSession opens
   useEffect(() => {
     if (!activeCallSession) {
       cleanupCallMedia();
@@ -128,7 +128,6 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
     return () => { cancelled = true; };
   }, [activeCallSession?.roomName]);
 
-  // Keep video elements bound across re-renders
   useEffect(() => {
     if (!activeCallSession) return;
     if (localVideoRef.current && localStreamRef.current) {
@@ -139,18 +138,24 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
     }
   }, [activeCallSession, remoteConnected, callStatus]);
 
-  // Auto-end call when other participant cuts/declines
   useEffect(() => {
-    if (!activeCallSession || !activeCallSession.serverSynced) return;
+    if (!activeCallSession) {
+      sawServerTrueRef.current = false;
+      return;
+    }
     const job = jobs.find(j => j._id === activeCallSession.jobId);
-    if (job && job.activeCall && job.activeCall.isActive === false) {
+    if (!job || !job.activeCall) return;
+
+    if (job.activeCall.isActive === true && job.activeCall.roomName === activeCallSession.roomName) {
+      sawServerTrueRef.current = true;
+    } else if (sawServerTrueRef.current && job.activeCall.isActive === false) {
       cleanupCallMedia();
       setActiveCallSession(null);
-      if (showToast) showToast('Call ended');
+      if (showToast) showToast('Call ended by other user');
     }
   }, [jobs, activeCallSession]);
-
   const handleAccept = (job) => {
+    sawServerTrueRef.current = true;
     setActiveCallSession({
       jobId: job._id,
       roomName: job.activeCall.roomName,
