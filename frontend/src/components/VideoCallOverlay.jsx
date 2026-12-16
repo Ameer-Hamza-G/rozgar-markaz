@@ -103,7 +103,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
             </div>
             <iframe
               title="RozgarMarkaz Live Call"
-              src={`https://jit.si{activeCallSession.roomName}#userInfo.displayName="${encodeURIComponent(user.name)}"&config.prejoinPageEnabled=false&config.deeplinking.disabled=true`}
+              src={`https://meet.jit.si/${activeCallSession.roomName}#userInfo.displayName="${encodeURIComponent(user.name)}"&config.prejoinPageEnabled=false&config.deeplinking.disabled=true`}
               allow="camera; microphone; fullscreen; display-capture; autoplay"
               className="w-full h-[460px] sm:h-[520px] border-0 bg-black"
             />
