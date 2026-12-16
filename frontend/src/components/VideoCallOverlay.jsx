@@ -1,11 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { Video, PhoneOff, PhoneCall } from 'lucide-react';
+import Peer from 'peerjs';
+import { Video, VideoOff, Mic, MicOff, PhoneOff, PhoneCall } from 'lucide-react';
 
 const API_URL = 'https://rozgar-markaz-api.vercel.app/api';
 
 export default function VideoCallOverlay({ user, jobs, activeCallSession, setActiveCallSession, showToast, refreshJobs }) {
   const [declinedRoom, setDeclinedRoom] = useState('');
+  const [micMuted, setMicMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
+  const [callStatus, setCallStatus] = useState('Calling...');
+  const [remoteConnected, setRemoteConnected] = useState(false);
+
+  const localVideoRef = useRef(null);
+  const remoteVideoRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const remoteStreamRef = useRef(null);
+  const peerRef = useRef(null);
+  const retryTimerRef = useRef(null);
+  const activeRoomRef = useRef('');
 
   if (!user || user.isGuest || user.role === 'admin') return null;
 
@@ -20,12 +33,120 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
          activeCallSession?.roomName !== j.activeCall?.roomName
   );
 
+  const cleanupCallMedia = () => {
+    activeRoomRef.current = '';
+    if (retryTimerRef.current) {
+      clearInterval(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(t => t.stop());
+      localStreamRef.current = null;
+    }
+    remoteStreamRef.current = null;
+    if (peerRef.current) {
+      peerRef.current.destroy();
+      peerRef.current = null;
+    }
+    setMicMuted(false);
+    setCamOff(false);
+    setRemoteConnected(false);
+    setCallStatus('Calling...');
+  };
+
+  // Initialize PeerJS WebRTC whenever activeCallSession opens
+  useEffect(() => {
+    if (!activeCallSession) {
+      cleanupCallMedia();
+      return;
+    }
+    if (activeRoomRef.current === activeCallSession.roomName) return;
+    activeRoomRef.current = activeCallSession.roomName;
+
+    const isCaller = activeCallSession.isCaller !== false;
+    const room = activeCallSession.roomName;
+    let cancelled = false;
+
+    const attachRemote = (stream) => {
+      if (cancelled) return;
+      remoteStreamRef.current = stream;
+      setRemoteConnected(true);
+      setCallStatus('Connected');
+      if (retryTimerRef.current) {
+        clearInterval(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      if (remoteVideoRef.current) {
+        remoteVideoRef.current.srcObject = stream;
+        remoteVideoRef.current.play().catch(() => {});
+      }
+    };
+
+    const startMediaAndPeer = async () => {
+      try {
+        setCallStatus(isCaller ? 'Ringing...' : 'Connecting camera & mic...');
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
+
+        localStreamRef.current = stream;
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+          localVideoRef.current.play().catch(() => {});
+        }
+
+        const myPeerId = `${room}_${isCaller ? 'caller' : 'callee'}`;
+        const targetPeerId = `${room}_${isCaller ? 'callee' : 'caller'}`;
+
+        const peer = new Peer(myPeerId);
+        peerRef.current = peer;
+
+        const dialTarget = () => {
+          if (!peerRef.current || peerRef.current.destroyed || remoteStreamRef.current) return;
+          const call = peerRef.current.call(targetPeerId, stream);
+          if (call) call.on('stream', attachRemote);
+        };
+
+        peer.on('open', () => {
+          if (!isCaller) {
+            setCallStatus('Connecting to caller...');
+            dialTarget();
+            retryTimerRef.current = setInterval(dialTarget, 1500);
+          }
+        });
+
+        peer.on('call', (incoming) => {
+          incoming.answer(stream);
+          incoming.on('stream', attachRemote);
+        });
+      } catch (err) {
+        setCallStatus('Camera/Mic Permission Blocked!');
+        if (showToast) showToast('Please allow Camera & Mic in browser settings!', 'error');
+      }
+    };
+
+    startMediaAndPeer();
+    return () => { cancelled = true; };
+  }, [activeCallSession?.roomName]);
+
+  // Keep video elements bound across re-renders
+  useEffect(() => {
+    if (!activeCallSession) return;
+    if (localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      remoteVideoRef.current.srcObject = remoteStreamRef.current;
+    }
+  }, [activeCallSession, remoteConnected, callStatus]);
+
+  // Auto-end call when other participant cuts/declines
   useEffect(() => {
     if (!activeCallSession || !activeCallSession.serverSynced) return;
     const job = jobs.find(j => j._id === activeCallSession.jobId);
     if (job && job.activeCall && job.activeCall.isActive === false) {
+      cleanupCallMedia();
       setActiveCallSession(null);
-      if (showToast) showToast('Call ended by other user');
+      if (showToast) showToast('Call ended');
     }
   }, [jobs, activeCallSession]);
 
@@ -35,6 +156,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
       roomName: job.activeCall.roomName,
       title: job.title,
       otherName: job.activeCall.callerName,
+      isCaller: false,
       serverSynced: true
     });
   };
@@ -49,6 +171,7 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
 
   const handleEndCall = async () => {
     const jid = activeCallSession?.jobId;
+    cleanupCallMedia();
     setActiveCallSession(null);
     if (jid) {
       try {
@@ -58,6 +181,17 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
     }
     if (showToast) showToast('Video Call Ended');
   };
+
+  const toggleMic = () => {
+    if (!localStreamRef.current) return;
+    localStreamRef.current.getAudioTracks().forEach(t => { t.enabled = !t.enabled; setMicMuted(!t.enabled); });
+  };
+
+  const toggleCam = () => {
+    if (!localStreamRef.current) return;
+    localStreamRef.current.getVideoTracks().forEach(t => { t.enabled = !t.enabled; setCamOff(!t.enabled); });
+  };
+
   return (
     <>
       {incomingCallJob && (
@@ -90,23 +224,46 @@ export default function VideoCallOverlay({ user, jobs, activeCallSession, setAct
           <div className="bg-slate-900 rounded-3xl border border-emerald-500/40 max-w-4xl w-full overflow-hidden shadow-2xl flex flex-col">
             <div className="px-5 py-3.5 bg-slate-950 text-white flex justify-between items-center">
               <div className="flex items-center gap-2.5">
-                <span className="w-3 h-3 rounded-full bg-emerald-400 animate-ping"></span>
+                <span className={`w-3 h-3 rounded-full ${remoteConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'}`}></span>
                 <div>
                   <p className="text-sm font-black">{activeCallSession.otherName}</p>
-                  <p className="text-[11px] text-emerald-400 font-bold">In-App Live Video Call • {activeCallSession.title}</p>
+                  <p className="text-[11px] text-emerald-400 font-bold">{callStatus} • {activeCallSession.title}</p>
                 </div>
               </div>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">Direct Encrypted Call</span>
+            </div>
+
+            <div className="relative bg-black h-[400px] sm:h-[470px] flex items-center justify-center">
+              <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+              {!remoteConnected && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-white bg-slate-950/75 space-y-3">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center animate-pulse">
+                    <Video className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <p className="text-base font-black">{activeCallSession.otherName}</p>
+                  <p className="text-xs text-emerald-400 font-bold animate-pulse">{callStatus}</p>
+                </div>
+              )}
+
+              <div className="absolute bottom-4 right-4 w-32 h-24 sm:w-44 sm:h-32 rounded-2xl overflow-hidden border-2 border-emerald-400 bg-slate-900 shadow-2xl">
+                <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
+              </div>
+            </div>
+
+            <div className="py-4 bg-slate-950 flex items-center justify-center gap-4">
+              <button type="button" onClick={toggleMic}
+                className={`p-3.5 rounded-full text-xs font-bold transition ${micMuted ? 'bg-red-600 text-white' : 'bg-white/15 hover:bg-white/25 text-white'}`}>
+                {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </button>
+              <button type="button" onClick={toggleCam}
+                className={`p-3.5 rounded-full text-xs font-bold transition ${camOff ? 'bg-red-600 text-white' : 'bg-white/15 hover:bg-white/25 text-white'}`}>
+                {camOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              </button>
               <button type="button" onClick={handleEndCall}
-                className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full text-xs font-black flex items-center gap-1.5 shadow-lg">
-                <PhoneOff className="w-4 h-4" /> End Call
+                className="bg-red-600 hover:bg-red-700 text-white px-6 py-3.5 rounded-full text-xs font-black flex items-center gap-2 shadow-lg">
+                <PhoneOff className="w-5 h-5" /> End Call
               </button>
             </div>
-            <iframe
-              title="RozgarMarkaz Live Call"
-              src={`https://meet.jit.si/${activeCallSession.roomName}#userInfo.displayName="${encodeURIComponent(user.name)}"&config.prejoinPageEnabled=false&config.deeplinking.disabled=true`}
-              allow="camera; microphone; fullscreen; display-capture; autoplay"
-              className="w-full h-[460px] sm:h-[520px] border-0 bg-black"
-            />
           </div>
         </div>
       )}
